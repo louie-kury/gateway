@@ -1,8 +1,15 @@
-ARG JAVA_VERSION=17
-FROM eclipse-temurin:${JAVA_VERSION}-jre-jammy
-RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
-WORKDIR /app
+FROM eclipse-temurin:17-jre-noble AS builder
+WORKDIR /builder
 COPY build/libs/*.jar app.jar
-USER 10001:10001
-EXPOSE 8000
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+RUN java -Djarmode=tools -jar app.jar extract --layers --destination /extracted
+
+FROM eclipse-temurin:17-jre-noble
+WORKDIR /application
+COPY --from=builder /extracted/dependencies/ ./
+COPY --from=builder /extracted/spring-boot-loader/ ./
+COPY --from=builder /extracted/snapshot-dependencies/ ./
+COPY --from=builder /extracted/application/ ./
+
+EXPOSE 8080
+
+ENTRYPOINT ["java", "-jar", "app.jar"]
