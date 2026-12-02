@@ -1,0 +1,41 @@
+name: 운영 EC2 배포
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: compose-deploy-prod
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compose 서비스 갱신
+        shell: bash
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+          COMPOSE_DIR: ${{ vars.PROD_COMPOSE_DIR }}
+          COMPOSE_SERVICE: ${{ vars.COMPOSE_SERVICE || 'gateway' }}
+          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/gateway', secrets.DOCKER_USERNAME) }}:latest
+        run: |
+          set -euo pipefail
+          : "${EC2_HOST:?}" "${COMPOSE_DIR:?}" "${KNOWN_HOSTS:?}"
+          install -d -m 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf -v remote_args '%q ' "$COMPOSE_DIR" "$COMPOSE_SERVICE" "$DEPLOY_IMAGE"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy \
+            "$EC2_USER@$EC2_HOST" "bash -se -- $remote_args" <<'REMOTE'
+          set -euo pipefail
+          cd "$1"
+          service="$2"
+          image="$3"
+          printf 'services:\n  %s:\n    image: %s\n' "$service" "$image" |
+            docker compose -f docker-compose.yml -f - up -d --no-deps --pull always --wait "$service"
+          REMOTE
