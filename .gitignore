@@ -35,3 +35,7 @@ out/
 
 ### VS Code ###
 .vscode/
+
+### Local credentials (dev-only) ###
+application-local.yaml
+/.env
