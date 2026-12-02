@@ -48,15 +48,15 @@ spring:
 #              predicates:
 #                - Path=/moderation-service/api/**
 
-#            - id: pet-service
-#              uri: lb://pet-service
-#              predicates:
-#                - Path=/pet-service/api/**
+            - id: pet-service
+              uri: lb://pet-service
+              predicates:
+                - Path=/pet-service/api/**
 
-#            - id: media-service
-#              uri: lb://media-service
-#              predicates:
-#                - Path=/media-service/api/**
+            - id: media-service
+              uri: lb://media-service
+              predicates:
+                - Path=/media-service/api/**
 
 #            - id: notification-service
 #              uri: lb://notification-service
