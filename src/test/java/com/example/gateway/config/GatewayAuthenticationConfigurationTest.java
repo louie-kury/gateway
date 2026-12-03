@@ -1,0 +1,68 @@
+package com.example.gateway.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Base64;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class GatewayAuthenticationConfigurationTest {
+
+    @Test
+    void rejectsEqualAccessAndInternalKeys() {
+        var properties = properties();
+        properties.setInternalTokenSecret(properties.getAccessTokenSecret());
+
+        assertThatIllegalStateException().isThrownBy(() -> new GatewayAuthenticationConfiguration(properties));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"access", "internal"})
+    void rejectsShortKeys(String purpose) {
+        var properties = properties();
+        if ("access".equals(purpose)) {
+            properties.setAccessTokenSecret("short");
+        } else {
+            properties.setInternalTokenSecret("short");
+        }
+
+        assertThatIllegalStateException().isThrownBy(() -> new GatewayAuthenticationConfiguration(properties));
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 0, 301})
+    void rejectsInvalidInternalLifetimes(long seconds) {
+        var properties = properties();
+        properties.setInternalTokenTtl(Duration.ofSeconds(seconds));
+
+        assertThatIllegalStateException().isThrownBy(() -> new GatewayAuthenticationConfiguration(properties));
+    }
+
+    @Test
+    void nullLifetimeKeepsTheSixtySecondDefault() {
+        var properties = properties();
+        properties.setInternalTokenTtl(null);
+        var issuer = new GatewayAuthenticationConfiguration(properties).internalTokenIssuer();
+        var key = Keys.hmacShaKeyFor(
+                properties.getInternalTokenSecret().getBytes(StandardCharsets.UTF_8));
+        var claims = Jwts.parser().verifyWith(key).build()
+                .parseSignedClaims(issuer.issueInternalToken("account")).getPayload();
+
+        assertThat(Duration.between(claims.getIssuedAt().toInstant(), claims.getExpiration().toInstant()))
+                .isEqualTo(Duration.ofSeconds(60));
+    }
+
+    private GatewayAuthProperties properties() {
+        var properties = new GatewayAuthProperties();
+        properties.setAccessTokenSecret(Base64.getEncoder().encodeToString(Jwts.SIG.HS256.key().build().getEncoded()));
+        properties.setInternalTokenSecret(
+                Base64.getEncoder().encodeToString(Jwts.SIG.HS256.key().build().getEncoded()));
+        return properties;
+    }
+}

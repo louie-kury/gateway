@@ -13,13 +13,15 @@
 | 항목 | 확인한 상태 |
 | --- | --- |
 | 라우팅·Swagger | 아래 6개 업무 라우트와 서비스 문서 집계 구현 |
-| Access JWT | `GatewayTokenCodec`이 HMAC으로 검증. sub·loginId·jti·`type=access`·exp를 요구하며 issuer·audience·iat는 필수 검사하지 않음 |
+| Access JWT | `HmacAccessTokenVerifier`가 HMAC으로 검증. sub·loginId·jti·`type=access`·exp를 요구하며 issuer·audience·iat는 필수 검사하지 않음 |
 | 폐기 | `RedisRevokedAccessTokenLookup`이 `auth:revoked:{jti}` 조회 |
 | 신원 전달 | `AccessIdentityGatewayFilter`가 외부 신원 헤더를 제거하고 sub와 별도 내부 토큰을 설정. `Authorization`도 업무 서비스에 전달 |
 | 로그인 | Access Token 없이 통과. Gateway의 BFF 인증·IP 검증/재설정 미구현 |
 | 오류 | 폐기 조회부터 후속 필터까지의 오류를 일괄 401로 변환 |
 
 Auth #35와 PR #36·#37은 `dev` 반영을 마쳤다. 사용자 확인 결과 G28에서 로그인 200/401·내부 JWKS·JWT 서명/클레임 검증을 통과한 뒤 `AUTH_LOGIN_JWT_ENABLED=false`로 복구했다. 이는 Auth 단독 검증이며 Gateway/BFF 연동 완료를 뜻하지 않는다.
+
+인증 패키지 분리와 포트 기반 조립은 완료했으며 위 동작은 유지한다. HMAC 키 검증·키 분리·내부 TTL 검사는 `GatewayAuthenticationConfiguration`에서 수행한다. RS256·폐기 정책 변경·BFF 인증 구현은 아직 진행하지 않았다.
 
 ## 서버별 라우팅
 

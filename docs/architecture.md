@@ -6,9 +6,9 @@
 
 [만들면서 배우는 클린 아키텍처 개정판 예제](https://github.com/wikibook/clean-architecture-2nd/tree/f6ca95d9cc31b6d25059f4a5b91cdfdd8872a22e/src/main/java/io/reflectoring/buckpal)의 adapter, `application.port.in`·out, `application.domain.model`·service 배치를 따른다. 예제의 JPA·트랜잭션·사용자 정의 어노테이션은 가져오지 않는다.
 
-현재 소스는 src/main/java/com/example/gateway 아래 `config`와 `security`에 있다. `config`에는 구성·Swagger 컨트롤러·문서 조회가, `security`에는 인증 필터·토큰 검증/발급·Redis 폐기 조회가 함께 있다.
+인증 코드는 아래 구조로 분리했다. 필터는 입력 포트를 호출하고 서비스가 검증·폐기 조회·내부 토큰 발급을 조율한다. 현재 HMAC 계약은 그대로이며 RS256/JWKS 전환은 후속 작업이다. Swagger 구성·컨트롤러·문서 조회는 기존 `config`에 유지한다.
 
-아래는 **목표 구조 예시**다. 루트 패키지와 단일 Gradle 모듈은 유지하며, 클래스명과 실제 이동 범위는 구현 전에 확정한다.
+현재 구조는 다음과 같다. 루트 패키지와 단일 Gradle 모듈을 유지한다.
 
 ```text
 com.example.gateway
@@ -17,15 +17,16 @@ com.example.gateway
 │   ├── GatewayAuthProperties
 │   ├── GatewayAuthenticationConfiguration
 │   ├── LoadBalancedWebClientConfig
-│   └── SwaggerUiConfiguration
+│   ├── SwaggerUiConfiguration
+│   ├── ServiceApiDocsCatalog
+│   ├── ServiceApiDocsProxyController
+│   └── SwaggerAggregationController
 ├── adapter
 │   ├── in.web
-│   │   ├── AccessIdentityGatewayFilter
-│   │   ├── ServiceApiDocsProxyController
-│   │   └── SwaggerAggregationController
+│   │   └── AccessIdentityGatewayFilter
 │   └── out
 │       ├── jwt
-│       │   ├── JwksAccessTokenVerifier
+│       │   ├── HmacAccessTokenVerifier
 │       │   └── HmacInternalTokenIssuer
 │       └── redis
 │           └── RedisRevokedAccessTokenLookup
@@ -40,12 +41,13 @@ com.example.gateway
     └── domain
         ├── model
         │   ├── AccessIdentity
-        │   └── ForwardedIdentity
+        │   ├── ForwardedIdentity
+        │   └── InvalidAccessTokenException
         └── service
             └── AuthenticateRequestService
 ```
 
-폐기 조회 포트와 Redis 어댑터는 기존 책임의 배치 예시이며 유지·제거를 확정하지 않는다. [미정 정책](requirements.md#구현-전-결정할-정책)을 먼저 결정한다. Swagger·문서 조회 전체 재배치는 이슈 #17의 필수 범위가 아니다.
+폐기 조회 포트와 Redis 어댑터는 기존 계약 그대로 유지한다. jti 없는 토큰으로 전환할 때의 처리 방식은 아직 확정하지 않았다. [미정 정책](requirements.md#구현-전-결정할-정책)을 먼저 결정한다. Swagger·문서 조회 전체 재배치는 이슈 #17의 필수 범위가 아니다.
 
 ## 책임과 의존 방향
 
@@ -61,8 +63,8 @@ com.example.gateway
 
 입력 어댑터 → 입력 포트 ← 서비스 → 출력 포트 ← 출력 어댑터 방향으로 의존한다. 모델·포트·서비스는 adapter·`config`를 참조하지 않으며 HTTP·Redis·JWT 라이브러리 자료형은 어댑터에서 변환한다.
 
-- `AccessIdentity`는 검증 결과, `ForwardedIdentity`는 사용자 ID와 내부 토큰을 전달하는 결과의 예시다. 실제 필드와 타입 수는 사용처에 맞춘다.
-- 비동기 포트의 `Mono` 사용 여부와 Reactor 의존은 구현 시 명시한다. WebFlux 실행 기준은 [인증 요구사항](requirements.md#인증-요구사항)을 따른다.
+- `AccessIdentity`는 accountId·tokenId·loginId 검증 결과, `ForwardedIdentity`는 사용자 ID와 내부 토큰 전달 결과다.
+- 인증 입력 포트·Access Token 검증 포트·폐기 조회 포트는 `Mono`로 결과를 반환한다. 애플리케이션은 Reactor에 의존하며 Spring WebFlux·JWT·Redis 자료형은 사용하지 않는다. 내부 토큰 발급은 동기 서명이다. WebFlux 실행 기준은 [인증 요구사항](requirements.md#인증-요구사항)을 따른다.
 - 서비스명 기반 부하 분산용 WebClient와 고정 내부 JWKS 주소 조회용 구성을 구분한다.
 - 사용하지 않는 포트·빈 패키지·단순 위임 서비스·`common`을 미리 만들지 않는다. 문서 조회를 분리할 때 필요한 HTTP·서비스 발견 책임을 `adapter.out`에 배치한다.
 
