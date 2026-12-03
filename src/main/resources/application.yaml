@@ -58,6 +58,11 @@ spring:
               predicates:
                 - Path=/media-service/api/**
 
+            - id: comment-service
+              uri: lb://comment-service
+              predicates:
+                - Path=/comment-service/api/**
+
 #            - id: notification-service
 #              uri: lb://notification-service
 #              predicates:
