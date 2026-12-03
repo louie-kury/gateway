@@ -14,6 +14,8 @@
 com.example.gateway
 ├── GatewayApplication
 ├── config
+│   ├── GatewayBffProperties
+│   ├── GatewayBffConfiguration
 │   ├── GatewayAuthProperties
 │   ├── GatewayAuthenticationConfiguration
 │   ├── LoadBalancedWebClientConfig
@@ -23,6 +25,7 @@ com.example.gateway
 │   └── SwaggerAggregationController
 ├── adapter
 │   ├── in.web
+│   │   ├── BffLoginGatewayFilter
 │   │   └── AccessIdentityGatewayFilter
 │   └── out
 │       ├── jwt
@@ -73,6 +76,8 @@ com.example.gateway
 ## 요청 흐름
 
 업무 요청의 목표 흐름은 입력 필터 → 입력 포트 → 서비스 → 출력 포트/어댑터 → 필터의 전달 헤더 설정 → 기존 Gateway 라우트다. 입력 포트는 인증 처리를 담당하고, 실제 경로 매칭·접두사 제거·부하 분산은 Spring Cloud Gateway에 맡긴다. 기존 라우트를 유스케이스나 컨트롤러로 다시 구현하지 않는다.
+
+`BffLoginGatewayFilter`는 신원 필터보다 먼저 실행한다. HTTP 경계에서 로그인 BFF의 직접 연결 피어·전용 비밀값·단일 클라이언트 IP를 검사하고 비밀 헤더를 제거한다. 설정 바인딩·조립과 잘못된 설정의 차단은 BFF 전용 config가 담당한다. 실제 BFF 구현과 TLS·Auth 피어 준비는 별도 배포 작업이며 [BFF 운영 정책](requirements.md#bff-인증과-배포-전-확인)을 따른다.
 
 공개 요청·로그인 조건은 [요구사항](requirements.md#공개-요청)을 따른다. Swagger UI·문서 조회는 전용 WebFlux 구성·컨트롤러가 처리하므로 모든 요청이 GlobalFilter를 거친다고 가정하지 않는다.
 

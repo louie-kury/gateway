@@ -18,6 +18,10 @@ eureka:
     prefer-ip-address: false
 
 gateway:
+  # 내 PC의 로그인 검증에만 사용할 전용 비밀값과 직접 연결 피어를 환경변수로 주입한다.
+  bff:
+    internal-key: ${GATEWAY_BFF_INTERNAL_KEY:}
+    allowed-peers: ${GATEWAY_BFF_ALLOWED_PEERS:}
   auth:
     issuer: ${GATEWAY_AUTH_ISSUER:https://auth.dev.example.invalid}
     audience: ${GATEWAY_AUTH_AUDIENCE:gateway-dev}

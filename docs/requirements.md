@@ -16,12 +16,12 @@
 | Access JWT | `JwksAccessTokenVerifier`가 고정 JWKS의 RSA 공개키로 RS256·kid·서명·issuer·audience·sub·iat·exp를 검증. 기존 HMAC 토큰은 거부 |
 | 폐기 | jti 없는 Auth 토큰은 폐기 조회를 건너뜀. 기존 jti 조회 포트·Redis 어댑터는 보존 |
 | 신원 전달 | `AccessIdentityGatewayFilter`가 외부 신원 헤더를 제거하고 sub와 별도 내부 토큰을 설정. `Authorization`도 업무 서비스에 전달 |
-| 로그인 | Access Token 없이 통과. Gateway의 BFF 인증·IP 검증/재설정 미구현 |
+| 로그인 | Access Token 예외는 유지하며 BFF 전용 비밀값·직접 연결 피어·단일 IP를 검사. 미준비 시 503, 검증 실패 시 403 |
 | 오류 | 잘못된 토큰은 401, JWKS 확인 장애·조회 제한은 503. 후속 서비스 응답·오류는 기존 처리로 전달 |
 
 Auth #35와 PR #36·#37은 `dev` 반영을 마쳤다. 사용자 확인 결과 G28에서 로그인 200/401·내부 JWKS·JWT 서명/클레임 검증을 통과한 뒤 `AUTH_LOGIN_JWT_ENABLED=false`로 복구했다. 이는 Auth 단독 검증이며 Gateway/BFF 연동 완료를 뜻하지 않는다.
 
-인증 패키지 분리와 포트 기반 조립, RS256/JWKS 검증과 jti 없는 토큰 처리를 구현했다. 내부 HMAC 키·TTL과 JWKS 설정의 유효성 검사는 `GatewayAuthenticationConfiguration`에서 수행한다. BFF 인증·IP 전달은 아직 구현하지 않았다. 실제 Auth·업무 서비스 연동과 G28 적용 상태는 별도 검증한다.
+인증 패키지 분리와 포트 기반 조립, RS256/JWKS 검증과 jti 없는 토큰 처리를 구현했다. 내부 HMAC 키·TTL과 JWKS 설정의 유효성 검사는 `GatewayAuthenticationConfiguration`에서 수행한다. Gateway 측 BFF 로그인 인증·IP 검증/재설정을 구현했다. 실제 Auth·업무 서비스 연동과 G28 적용 상태는 별도 검증한다.
 
 ## 서버별 라우팅
 
@@ -106,7 +106,7 @@ Auth는 미신뢰 피어·누락/중복/잘못된 IP를 403으로 거부하며 �
 
 ## 인증 운영 정책
 
-**승인 완료.** 토큰·JWKS·인증 오류 구분은 구현했으며 BFF 인증·IP 전달은 구현 전이다. Auth의 현재 발급 계약을 따르며, 일시 장애를 잘못된 로그인으로 처리하지 않는다. 다음 값은 개발 환경의 초기 운영 기준이다.
+**승인 완료.** 토큰·JWKS·인증 오류 구분과 Gateway 측 BFF 로그인 인증·IP 전달을 구현했다. 실제 BFF·TLS 경로 준비와 배포 검증은 별도다. Auth의 현재 발급 계약을 따르며, 일시 장애를 잘못된 로그인으로 처리하지 않는다. 다음 값은 개발 환경의 초기 운영 기준이다.
 
 ### 토큰과 JWKS
 
@@ -142,11 +142,25 @@ BFF 인증과 IP 검증은 서버 간 처리로 사용자에게 추가 입력을
 
 BFF 인증은 **전용 비밀값 + 허용 피어 + TLS로 보호된 경로**를 사용한다. 헤더는 `X-BFF-Internal-Key`로 하고, 업무 서비스 내부 토큰과 향후 Gateway–Auth 비밀값을 재사용하지 않는다. 비밀값은 승인된 서버 설정으로 주입하고 브라우저에 전달하지 않는다.
 
+Gateway의 적용 대상은 정확한 `POST /auth-service/api/auth/login`이다. Auth가 같은 로그인으로 해석할 수 있는 인코딩·matrix parameter·점 경로·중복/끝 슬래시 변형은 403으로 차단한다. 다른 공개/보호 경로의 Access JWT 정책은 유지한다.
+
+Gateway는 `GATEWAY_BFF_INTERNAL_KEY`와 `GATEWAY_BFF_ALLOWED_PEERS`를 주입받는다. 전용 비밀값은 공백·쉼표 없는 출력 가능한 ASCII 32바이트 이상이며 업무 서비스 내부 토큰 키와 달라야 한다. 허용 피어는 쉼표로 구분한 정확한 IPv4·IPv6 목록으로 제한하며 호스트명·CIDR·포트·zone ID는 받지 않는다. 비밀값이나 피어 목록이 누락되면 Gateway 기동을 유지하고 로그인만 503으로 차단한다. 값이 주입됐지만 형식이 잘못되거나 내부 토큰 키를 재사용하면 기동 시 설정 오류로 거부한다.
+
+`server.forward-headers-strategy=none`으로 직접 연결 피어를 유지하며 `native`·`framework` 재설정은 기동 시 거부한다. 직접 연결 주소를 바꾸는 별도 프록시 처리기를 추가하지 않는다. `X-BFF-Internal-Key`·`X-Client-IP`는 각각 값 하나만 허용한다. 클라이언트 IP는 DNS 조회 없이 IPv4·IPv6 리터럴로 검증하며 쉼표 목록·포트·CIDR·zone ID·괄호·공백은 거부한다. 검증한 IP만 하나로 재설정하고 BFF 비밀 헤더는 모든 업무 라우트에서 제거한다.
+
+| 상황 | Gateway 응답 |
+| --- | --- |
+| BFF 비밀값 또는 허용 피어 목록 미준비 | 로그인 503, 다른 라우트·Swagger 유지 |
+| 미허용/확인 불가 피어, 비밀값 오류, 헤더 누락·중복, 잘못된 IP | 403, 상세 실패 원인 미노출 |
+| 정상 BFF 로그인 | 검증한 IP와 기존 경로·본문으로 Auth에 전달하고 Auth 응답 유지 |
+
+TLS로 보호된 경로는 배포에서 확인한다. `Forwarded`나 `X-Forwarded-Proto`를 근거로 TLS 보호가 준비됐다고 판단하지 않는다.
+
 배포 전 다음 입력과 절차를 확인한다. 준비되지 않은 로그인 경로를 먼저 활성화하지 않는다.
 
 - G28의 실제 BFF 피어·원본 IP 전달 경로·TLS 종료 위치
 - Auth가 직접 관찰하는 Gateway 피어와 `AUTH_LOGIN_TRUSTED_PEERS`
-- BFF 비밀값의 주입·교체 절차와 인증 실패 응답 계약
+- BFF 비밀값의 주입·교체 절차와 위 403/503 응답 계약의 실제 BFF 반영
 - 긴급 키 폐기 시 Gateway 캐시 초기화 절차
 - 업무 서비스의 내부 토큰 검증과 `Authorization` 소비 여부
 

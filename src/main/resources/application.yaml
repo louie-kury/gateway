@@ -1,5 +1,7 @@
 server:
   port: 8080
+  # BFF 신뢰 피어는 전달 헤더가 아닌 직접 연결 주소로 판별한다.
+  forward-headers-strategy: none
 
 spring:
   application:
@@ -110,6 +112,9 @@ springdoc:
     enabled: false
 
 gateway:
+  bff:
+    internal-key: ${GATEWAY_BFF_INTERNAL_KEY:}
+    allowed-peers: ${GATEWAY_BFF_ALLOWED_PEERS:}
   auth:
     issuer: ${GATEWAY_AUTH_ISSUER:https://auth.dev.example.invalid}
     audience: ${GATEWAY_AUTH_AUDIENCE:gateway-dev}

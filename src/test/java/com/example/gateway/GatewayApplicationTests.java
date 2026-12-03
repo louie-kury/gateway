@@ -3,21 +3,29 @@ package com.example.gateway;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.example.gateway.adapter.in.web.AccessIdentityGatewayFilter;
+import com.example.gateway.adapter.in.web.BffLoginGatewayFilter;
 import com.example.gateway.config.GatewayAuthProperties;
+import com.example.gateway.config.GatewayBffProperties;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import java.security.KeyPair;
 import java.security.interfaces.RSAPublicKey;
 import io.jsonwebtoken.security.Jwks;
 import java.nio.charset.StandardCharsets;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.time.Instant;
 import java.util.Date;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.route.Route;
@@ -30,19 +38,24 @@ import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.netty.DisposableServer;
 import reactor.netty.http.server.HttpServer;
 
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 @Import(MemoryRevocationConfiguration.class)
 class GatewayApplicationTests {
 
     private static final KeyPair KEY = Jwts.SIG.RS256.keyPair().build();
     private static DisposableServer jwks;
+    private static final AtomicInteger LOGIN_CALLS = new AtomicInteger();
+    private static final AtomicReference<String> CLIENT_IP = new AtomicReference<>();
+    private static final AtomicBoolean BFF_KEY_FORWARDED = new AtomicBoolean();
+    private static final AtomicBoolean CLIENT_IDENTITY_FORWARDED = new AtomicBoolean();
 
     @DynamicPropertySource
     static void registerJwks(DynamicPropertyRegistry properties) {
@@ -50,8 +63,19 @@ class GatewayApplicationTests {
                 .id("test-key").build()) + "]}";
         jwks = HttpServer.create().host("127.0.0.1").port(0).route(routes -> routes.get("/jwks",
                 (request, response) -> response.header("Content-Type", "application/json")
-                        .sendString(Mono.just(body)))).bindNow();
+                        .sendString(Mono.just(body)))
+                .post("/api/auth/login", (request, response) -> {
+                    LOGIN_CALLS.incrementAndGet();
+                    CLIENT_IP.set(request.requestHeaders().get(BffLoginGatewayFilter.CLIENT_IP_HEADER));
+                    BFF_KEY_FORWARDED.set(request.requestHeaders().contains(BffLoginGatewayFilter.BFF_KEY_HEADER));
+                    CLIENT_IDENTITY_FORWARDED.set(
+                            request.requestHeaders().contains(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER)
+                            || request.requestHeaders().contains(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER));
+                    return response.header("Cache-Control", "no-store").sendString(Mono.just("auth-response"));
+                })).bindNow();
         properties.add("gateway.auth.jwks-uri", () -> "http://127.0.0.1:" + jwks.port() + "/jwks");
+        properties.add("spring.cloud.discovery.client.simple.instances.auth-service[0].uri",
+                () -> "http://127.0.0.1:" + jwks.port());
     }
 
     @AfterAll
@@ -70,6 +94,15 @@ class GatewayApplicationTests {
     @Autowired
     private GatewayAuthProperties authProperties;
 
+    @Autowired
+    private BffLoginGatewayFilter bffFilter;
+
+    @Autowired
+    private GatewayBffProperties bffProperties;
+
+    @Value("${local.server.port}")
+    private int port;
+
     @ParameterizedTest(name = "{0} {1} -> {2}")
     @CsvSource({
             "POST, /auth-service/api/auth/login, /api/auth/login, false",
@@ -85,6 +118,9 @@ class GatewayApplicationTests {
     void routesToOwningService(String method, String externalPath, String internalPath, boolean protectedPath) {
         var exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.method(HttpMethod.valueOf(method), externalPath + "?page=1")
+                    .remoteAddress(new InetSocketAddress("127.0.0.1", 41234))
+                    .header(BffLoginGatewayFilter.BFF_KEY_HEADER, bffProperties.getInternalKey())
+                    .header(BffLoginGatewayFilter.CLIENT_IP_HEADER, "198.51.100.42")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken())
                     .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged-account", "another-account")
                     .header(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER, "forged-token", "another-token")
@@ -106,12 +142,14 @@ class GatewayApplicationTests {
             var next = chain;
             chain = current -> filter.filter(current, next);
         }
-        identityFilter.filter(exchange, chain).block();
+        var routingChain = chain;
+        bffFilter.filter(exchange, next -> identityFilter.filter(next, routingChain)).block();
         assertThat(forwardedExchange.get()).isNotNull();
         var request = forwardedExchange.get().getRequest();
         assertThat(request.getURI().getRawPath()).isEqualTo(internalPath);
         assertThat(request.getURI().getRawQuery()).isEqualTo("page=1");
         assertThat(request.getMethod()).isEqualTo(HttpMethod.valueOf(method));
+        assertThat(request.getHeaders().get(BffLoginGatewayFilter.BFF_KEY_HEADER)).isNull();
         var body = org.springframework.core.io.buffer.DataBufferUtils.join(request.getBody()).block();
         assertThat(body.toString(StandardCharsets.UTF_8)).isEqualTo("payload");
         org.springframework.core.io.buffer.DataBufferUtils.release(body);
@@ -145,6 +183,39 @@ class GatewayApplicationTests {
     void hasNoBusinessRouteForUnregisteredPaths(String path) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path));
         assertThat(matchingRoutes(exchange).collectList().block()).isEmpty();
+    }
+
+    @Test
+    void actualHttpLoginUsesTheConnectedPeerAndDeliversOnlyValidatedIdentityHeaders() {
+        var client = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build();
+        int callsBefore = LOGIN_CALLS.get();
+        client.post().uri("/auth-service/api/auth/login")
+                .header(BffLoginGatewayFilter.BFF_KEY_HEADER, bffProperties.getInternalKey())
+                .header(BffLoginGatewayFilter.CLIENT_IP_HEADER, "2001:db8::42")
+                .header("Forwarded", "for=192.0.2.99;proto=https")
+                .header("X-Forwarded-For", "192.0.2.99")
+                .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged")
+                .header(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER, "forged")
+                .bodyValue("payload").exchange().expectStatus().isOk()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody(String.class).isEqualTo("auth-response");
+        assertThat(LOGIN_CALLS).hasValue(callsBefore + 1);
+        assertThat(CLIENT_IP.get()).isEqualTo("2001:db8::42");
+        assertThat(BFF_KEY_FORWARDED).isFalse();
+        assertThat(CLIENT_IDENTITY_FORWARDED).isFalse();
+
+        client.post().uri("/auth-service/api/auth/login")
+                .header(BffLoginGatewayFilter.CLIENT_IP_HEADER, "198.51.100.42")
+                .exchange().expectStatus().isForbidden();
+        client.post().uri("/auth-service/api/auth/login")
+                .header(BffLoginGatewayFilter.BFF_KEY_HEADER, bffProperties.getInternalKey())
+                .header(BffLoginGatewayFilter.CLIENT_IP_HEADER, "198.51.100.42,192.0.2.99")
+                .exchange().expectStatus().isForbidden();
+        client.post().uri(URI.create("http://127.0.0.1:" + port + "/auth-service/api/auth/%6cogin"))
+                .exchange().expectStatus().isForbidden();
+        client.post().uri("/auth-service/api/auth/login;ignored=1")
+                .exchange().expectStatus().isForbidden();
+        assertThat(LOGIN_CALLS).hasValue(callsBefore + 1);
     }
 
     private String accessToken() {
