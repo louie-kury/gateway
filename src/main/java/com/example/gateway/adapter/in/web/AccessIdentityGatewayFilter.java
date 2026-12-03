@@ -1,6 +1,8 @@
 package com.example.gateway.adapter.in.web;
 
 import com.example.gateway.application.port.in.AuthenticateRequestUseCase;
+import com.example.gateway.application.domain.model.InvalidAccessTokenException;
+import com.example.gateway.application.domain.model.AccessTokenVerificationUnavailableException;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -44,20 +46,24 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         if (!requiresAccessToken(request)) {
             return chain.filter(withoutClientIdentity(exchange, null, null));
         }
-        String token = bearerToken(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+        var authorization = request.getHeaders().get(HttpHeaders.AUTHORIZATION);
+        String token = authorization == null || authorization.size() != 1
+                ? null : bearerToken(authorization.get(0));
         if (token == null) {
             return unauthorized(exchange);
         }
         return authenticateRequest.authenticate(token)
+                .onErrorResume(InvalidAccessTokenException.class,
+                        error -> unauthorized(exchange).then(Mono.empty()))
+                .onErrorResume(AccessTokenVerificationUnavailableException.class,
+                        error -> unavailable(exchange).then(Mono.empty()))
                 .flatMap(identity -> {
                     log.info("사용자 키 전달: 액세스 토큰 sub={} 를 X-Account-Id 와 서명한 X-Internal-Token 으로 바꿔 "
                                     + "{} {} 에 전달",
                             identity.accountId(), request.getMethod(), request.getURI().getPath());
                     return chain.filter(
                             withoutClientIdentity(exchange, identity.accountId(), identity.internalToken()));
-                })
-                // shortcut: 기존 일괄 401 처리를 유지하며, 인증 방식 전환 시 장애 응답을 분리한다.
-                .onErrorResume(exception -> unauthorized(exchange));
+                });
     }
 
     static boolean requiresAccessToken(ServerHttpRequest request) {
@@ -114,5 +120,10 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
         exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
         return exchange.getResponse().writeWith(Mono.just(exchange.getResponse().bufferFactory().wrap(body)));
+    }
+
+    private static Mono<Void> unavailable(ServerWebExchange exchange) {
+        exchange.getResponse().setStatusCode(HttpStatus.SERVICE_UNAVAILABLE);
+        return exchange.getResponse().setComplete();
     }
 }

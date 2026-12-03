@@ -24,7 +24,8 @@ public class AuthenticateRequestService implements AuthenticateRequestUseCase {
     @Override
     public Mono<ForwardedIdentity> authenticate(String token) {
         return verifier.verify(token)
-                .flatMap(identity -> revokedTokens.isRevoked(identity.tokenId())
+                .flatMap(identity -> (identity.tokenId() == null
+                        ? Mono.just(false) : revokedTokens.isRevoked(identity.tokenId()))
                         .map(revoked -> {
                             if (Boolean.TRUE.equals(revoked)) {
                                 throw new InvalidAccessTokenException();

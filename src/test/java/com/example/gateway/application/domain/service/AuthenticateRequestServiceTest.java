@@ -23,8 +23,20 @@ class AuthenticateRequestServiceTest {
     private final AuthenticateRequestService service = new AuthenticateRequestService(verifier, revokedTokens, issuer);
 
     @Test
+    void authTokensWithoutJtiNeverQueryRedis() {
+        when(verifier.verify("input")).thenReturn(Mono.just(new AccessIdentity("account", null)));
+        when(issuer.issueInternalToken("account")).thenReturn("internal");
+
+        StepVerifier.create(service.authenticate("input"))
+                .assertNext(identity -> assertThat(identity.internalToken()).isEqualTo("internal"))
+                .verifyComplete();
+
+        verifyNoInteractions(revokedTokens);
+    }
+
+    @Test
     void verifiesThenChecksRevocationBeforeIssuingTheInternalToken() {
-        when(verifier.verify("input")).thenReturn(Mono.just(new AccessIdentity("account", "jti", "login")));
+        when(verifier.verify("input")).thenReturn(Mono.just(new AccessIdentity("account", "jti")));
         when(revokedTokens.isRevoked("jti")).thenReturn(Mono.just(false));
         when(issuer.issueInternalToken("account")).thenReturn("internal");
 
@@ -52,7 +64,7 @@ class AuthenticateRequestServiceTest {
 
     @Test
     void revokedTokensNeverIssueAnInternalToken() {
-        when(verifier.verify("input")).thenReturn(Mono.just(new AccessIdentity("account", "jti", "login")));
+        when(verifier.verify("input")).thenReturn(Mono.just(new AccessIdentity("account", "jti")));
         when(revokedTokens.isRevoked("jti")).thenReturn(Mono.just(true));
 
         StepVerifier.create(service.authenticate("input")).expectError(InvalidAccessTokenException.class).verify();
@@ -62,7 +74,7 @@ class AuthenticateRequestServiceTest {
 
     @Test
     void revocationFailureDoesNotBecomeAnAllowedRequest() {
-        when(verifier.verify("input")).thenReturn(Mono.just(new AccessIdentity("account", "jti", "login")));
+        when(verifier.verify("input")).thenReturn(Mono.just(new AccessIdentity("account", "jti")));
         when(revokedTokens.isRevoked("jti")).thenReturn(Mono.error(new IllegalStateException("unavailable")));
 
         StepVerifier.create(service.authenticate("input")).expectError(IllegalStateException.class).verify();

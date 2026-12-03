@@ -2,7 +2,9 @@ package com.example.gateway.adapter.in.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.example.gateway.adapter.out.jwt.HmacAccessTokenVerifier;
+import com.example.gateway.application.domain.model.AccessIdentity;
+import com.example.gateway.application.domain.model.InvalidAccessTokenException;
+import com.example.gateway.application.domain.model.AccessTokenVerificationUnavailableException;
 import com.example.gateway.adapter.out.jwt.HmacInternalTokenIssuer;
 import com.example.gateway.application.domain.service.AuthenticateRequestService;
 import com.example.gateway.application.port.out.RevokedAccessTokenLookup;
@@ -13,7 +15,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Date;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.Test;
@@ -29,8 +30,6 @@ import reactor.core.publisher.Mono;
 
 class AccessIdentityGatewayFilterTest {
 
-    private static final String ACCESS_SECRET =
-            "test-jwt-secret-key-must-be-at-least-256-bits-long-for-hs256-algorithm";
     private static final String INTERNAL_SECRET = "test-internal-auth-secret-not-for-production-use-256bit";
 
     @ParameterizedTest(name = "{0} {1}")
@@ -117,7 +116,7 @@ class AccessIdentityGatewayFilterTest {
         String accountId = "account-uuid";
         MockServerWebExchange exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.get("/auth-service/api/auth/me")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken(accountId, "user"))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken(accountId))
                         .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged-account")
                         .header(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER, "forged-token")
                         .build());
@@ -147,7 +146,7 @@ class AccessIdentityGatewayFilterTest {
         AccessIdentityGatewayFilter filter = filter(tokenId -> Mono.just(true));
         MockServerWebExchange exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.post("/auth-service/api/auth/logout")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid", "user"))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid"))
                         .build());
 
         filter.filter(exchange, next -> {
@@ -160,32 +159,34 @@ class AccessIdentityGatewayFilterTest {
     }
 
     @Test
-    void revocationLookupFailureKeepsTheExistingUnauthorizedResponse() {
+    void revocationLookupFailurePropagates() {
         var filter = filter(tokenId -> Mono.error(new IllegalStateException("unavailable")));
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid", "user")));
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid")));
 
-        filter.filter(exchange, next -> {
+        reactor.test.StepVerifier.create(filter.filter(exchange, next -> {
             throw new AssertionError("A failed lookup must not forward the request");
-        }).block();
+        })).expectError(IllegalStateException.class).verify();
 
-        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
     }
 
     @Test
-    void downstreamFailureKeepsTheExistingUnauthorizedResponse() {
+    void downstreamFailurePropagates() {
         var filter = filter(tokenId -> Mono.just(false));
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid", "user")));
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid")));
 
-        filter.filter(exchange, next -> Mono.error(new IllegalStateException("downstream"))).block();
+        reactor.test.StepVerifier.create(filter.filter(exchange,
+                next -> Mono.error(new InvalidAccessTokenException())))
+                .expectError(InvalidAccessTokenException.class).verify();
 
-        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
     }
 
     private AccessIdentityGatewayFilter filter(RevokedAccessTokenLookup lookup) {
         var service = new AuthenticateRequestService(
-                new HmacAccessTokenVerifier(key(ACCESS_SECRET)), lookup,
+                token -> Mono.just(new AccessIdentity(token, "jti")), lookup,
                 new HmacInternalTokenIssuer(key(INTERNAL_SECRET), Duration.ofSeconds(60), Clock.systemUTC()));
         return new AccessIdentityGatewayFilter(service);
     }
@@ -194,17 +195,35 @@ class AccessIdentityGatewayFilterTest {
         return Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
     }
 
-    private static String accessToken(String accountId, String loginId) {
-        SecretKey key = Keys.hmacShaKeyFor(ACCESS_SECRET.getBytes(StandardCharsets.UTF_8));
-        Date now = new Date();
-        return Jwts.builder()
-                .id(UUID.randomUUID().toString())
-                .subject(accountId)
-                .claim("loginId", loginId)
-                .claim("type", "access")
-                .issuedAt(now)
-                .expiration(new Date(now.getTime() + 3_600_000))
-                .signWith(key)
-                .compact();
+    private static String accessToken(String accountId) {
+        return accountId;
+    }
+
+    @Test
+    void keyLookupFailureReturns503WithoutForwarding() {
+        var filter = new AccessIdentityGatewayFilter(token -> Mono.error(
+                new AccessTokenVerificationUnavailableException()));
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer input"));
+        filter.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    @Test
+    void invalidTokenReturns401WithoutForwarding() {
+        var filter = new AccessIdentityGatewayFilter(token -> Mono.error(new InvalidAccessTokenException()));
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer input"));
+        filter.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void rejectsDuplicateAuthorizationHeadersBeforeAuthentication() {
+        var filter = new AccessIdentityGatewayFilter(token -> Mono.error(new AssertionError("must not authenticate")));
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer first", "Bearer second"));
+        filter.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 }

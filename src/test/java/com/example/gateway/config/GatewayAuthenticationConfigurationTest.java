@@ -14,23 +14,27 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class GatewayAuthenticationConfigurationTest {
 
-    @Test
-    void rejectsEqualAccessAndInternalKeys() {
+    @ParameterizedTest
+    @ValueSource(strings = {"issuer", "audience", "uri", "file", "credentials", "fragment"})
+    void rejectsInvalidJwksConfiguration(String problem) {
         var properties = properties();
-        properties.setInternalTokenSecret(properties.getAccessTokenSecret());
+        switch (problem) {
+            case "issuer" -> properties.setIssuer(" ");
+            case "audience" -> properties.setAudience(null);
+            case "uri" -> properties.setJwksUri(null);
+            case "file" -> properties.setJwksUri(java.net.URI.create("file:///tmp/keys"));
+            case "credentials" -> properties.setJwksUri(java.net.URI.create("http://user@localhost/keys"));
+            case "fragment" -> properties.setJwksUri(java.net.URI.create("http://localhost/keys#fragment"));
+            default -> throw new AssertionError(problem);
+        }
 
         assertThatIllegalStateException().isThrownBy(() -> new GatewayAuthenticationConfiguration(properties));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"access", "internal"})
-    void rejectsShortKeys(String purpose) {
+    @Test
+    void rejectsShortInternalKeys() {
         var properties = properties();
-        if ("access".equals(purpose)) {
-            properties.setAccessTokenSecret("short");
-        } else {
-            properties.setInternalTokenSecret("short");
-        }
+        properties.setInternalTokenSecret("short");
 
         assertThatIllegalStateException().isThrownBy(() -> new GatewayAuthenticationConfiguration(properties));
     }
@@ -60,7 +64,9 @@ class GatewayAuthenticationConfigurationTest {
 
     private GatewayAuthProperties properties() {
         var properties = new GatewayAuthProperties();
-        properties.setAccessTokenSecret(Base64.getEncoder().encodeToString(Jwts.SIG.HS256.key().build().getEncoded()));
+        properties.setIssuer("issuer");
+        properties.setAudience("gateway");
+        properties.setJwksUri(java.net.URI.create("http://localhost/jwks"));
         properties.setInternalTokenSecret(
                 Base64.getEncoder().encodeToString(Jwts.SIG.HS256.key().build().getEncoded()));
         return properties;

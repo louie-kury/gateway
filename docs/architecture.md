@@ -6,7 +6,7 @@
 
 [만들면서 배우는 클린 아키텍처 개정판 예제](https://github.com/wikibook/clean-architecture-2nd/tree/f6ca95d9cc31b6d25059f4a5b91cdfdd8872a22e/src/main/java/io/reflectoring/buckpal)의 adapter, `application.port.in`·out, `application.domain.model`·service 배치를 따른다. 예제의 JPA·트랜잭션·사용자 정의 어노테이션은 가져오지 않는다.
 
-인증 코드는 아래 구조로 분리했다. 필터는 입력 포트를 호출하고 서비스가 검증·폐기 조회·내부 토큰 발급을 조율한다. 현재 HMAC 계약은 그대로이며 RS256/JWKS 전환은 후속 작업이다. Swagger 구성·컨트롤러·문서 조회는 기존 `config`에 유지한다.
+인증 코드는 아래 구조로 분리했다. 필터는 입력 포트를 호출하고 서비스가 검증·폐기 조회·내부 토큰 발급을 조율한다. Access JWT는 RS256/JWKS로 검증하고 업무 서비스용 내부 HMAC 토큰 계약은 유지한다. Swagger 구성·컨트롤러·문서 조회는 기존 `config`에 유지한다.
 
 현재 구조는 다음과 같다. 루트 패키지와 단일 Gradle 모듈을 유지한다.
 
@@ -26,7 +26,8 @@ com.example.gateway
 │   │   └── AccessIdentityGatewayFilter
 │   └── out
 │       ├── jwt
-│       │   ├── HmacAccessTokenVerifier
+│       │   ├── JwksAccessTokenVerifier
+│       │   ├── JwksPublicKeyProvider
 │       │   └── HmacInternalTokenIssuer
 │       └── redis
 │           └── RedisRevokedAccessTokenLookup
@@ -42,12 +43,13 @@ com.example.gateway
         ├── model
         │   ├── AccessIdentity
         │   ├── ForwardedIdentity
-        │   └── InvalidAccessTokenException
+        │   ├── InvalidAccessTokenException
+        │   └── AccessTokenVerificationUnavailableException
         └── service
             └── AuthenticateRequestService
 ```
 
-폐기 조회 포트와 Redis 어댑터는 기존 계약 그대로 유지한다. jti 없는 토큰으로 전환할 때의 처리 방식은 아직 확정하지 않았다. [미정 정책](requirements.md#구현-전-결정할-정책)을 먼저 결정한다. Swagger·문서 조회 전체 재배치는 이슈 #17의 필수 범위가 아니다.
+폐기 조회 포트와 Redis 어댑터는 보존하며 jti 없는 RS256 토큰은 해당 조회를 건너뛴다. RS256 전환 시 jti 없는 토큰의 처리는 [승인된 운영 정책](requirements.md#인증-운영-정책)을 따른다. Swagger·문서 조회 전체 재배치는 이슈 #17의 필수 범위가 아니다.
 
 ## 책임과 의존 방향
 
@@ -63,7 +65,7 @@ com.example.gateway
 
 입력 어댑터 → 입력 포트 ← 서비스 → 출력 포트 ← 출력 어댑터 방향으로 의존한다. 모델·포트·서비스는 adapter·`config`를 참조하지 않으며 HTTP·Redis·JWT 라이브러리 자료형은 어댑터에서 변환한다.
 
-- `AccessIdentity`는 accountId·tokenId·loginId 검증 결과, `ForwardedIdentity`는 사용자 ID와 내부 토큰 전달 결과다.
+- `AccessIdentity`는 accountId·선택적인 tokenId 검증 결과, `ForwardedIdentity`는 사용자 ID와 내부 토큰 전달 결과다.
 - 인증 입력 포트·Access Token 검증 포트·폐기 조회 포트는 `Mono`로 결과를 반환한다. 애플리케이션은 Reactor에 의존하며 Spring WebFlux·JWT·Redis 자료형은 사용하지 않는다. 내부 토큰 발급은 동기 서명이다. WebFlux 실행 기준은 [인증 요구사항](requirements.md#인증-요구사항)을 따른다.
 - 서비스명 기반 부하 분산용 WebClient와 고정 내부 JWKS 주소 조회용 구성을 구분한다.
 - 사용하지 않는 포트·빈 패키지·단순 위임 서비스·`common`을 미리 만들지 않는다. 문서 조회를 분리할 때 필요한 HTTP·서비스 발견 책임을 `adapter.out`에 배치한다.
@@ -79,3 +81,5 @@ com.example.gateway
 - 변경하는 책임부터 옮기고 생성자 호출부·빈 등록·설정·중첩 타입·예외·테스트·문서를 함께 갱신한다. 기존 검증과 오류 처리를 보존한다.
 - 테스트 패키지는 운영 코드 패키지를 따른다. 서비스는 포트 대체 구현, 어댑터는 기술 경계, 필터는 HTTP 상태·헤더·공개 경로를 검증한다.
 - 컨텍스트·라우팅·Swagger 회귀 검사로 조립과 기존 경로를 확인한다. 구체적인 검사 항목은 요구사항의 검증 기준에 둔다.
+
+JWKS 어댑터는 고정 주소 조회·키 선택·캐시·동시 조회 통합을 담당하고 검증기는 서명·클레임을 검증한다. 키 확인 장애는 도메인 예외로 전달하며 입력 필터가 인증 실패 401과 장애 503을 구분한다. 후속 서비스 실행은 인증 오류 변환 범위 밖에 둔다. 운영값은 [인증 운영 정책](requirements.md#인증-운영-정책)을 따른다.

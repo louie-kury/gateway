@@ -1,6 +1,7 @@
 package com.example.gateway.config;
 
 import java.time.Duration;
+import java.net.URI;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -8,17 +9,35 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "gateway.auth")
 public class GatewayAuthProperties {
 
-    private String accessTokenSecret;
+    private String issuer;
+    private String audience;
+    private URI jwksUri;
     private String internalTokenSecret;
     private Duration internalTokenTtl = Duration.ofSeconds(60);
     private String revocation = "redis";
 
-    public String getAccessTokenSecret() {
-        return accessTokenSecret;
+    public String getIssuer() {
+        return issuer;
     }
 
-    public void setAccessTokenSecret(String accessTokenSecret) {
-        this.accessTokenSecret = accessTokenSecret;
+    public void setIssuer(String issuer) {
+        this.issuer = issuer;
+    }
+
+    public String getAudience() {
+        return audience;
+    }
+
+    public void setAudience(String audience) {
+        this.audience = audience;
+    }
+
+    public URI getJwksUri() {
+        return jwksUri;
+    }
+
+    public void setJwksUri(URI jwksUri) {
+        this.jwksUri = jwksUri;
     }
 
     public String getInternalTokenSecret() {

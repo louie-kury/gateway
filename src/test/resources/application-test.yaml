@@ -23,7 +23,9 @@ eureka:
 
 gateway:
   auth:
-    access-token-secret: test-jwt-secret-key-must-be-at-least-256-bits-long-for-hs256-algorithm
+    issuer: ${GATEWAY_AUTH_ISSUER:https://auth.dev.example.invalid}
+    audience: ${GATEWAY_AUTH_AUDIENCE:gateway-dev}
+    jwks-uri: ${GATEWAY_AUTH_JWKS_URI:http://auth-service:8080/.well-known/jwks.json}
     internal-token-secret: test-internal-auth-secret-not-for-production-use-256bit
     internal-token-ttl: 60s
     revocation: memory

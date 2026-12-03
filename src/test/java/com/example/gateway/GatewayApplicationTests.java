@@ -6,13 +6,15 @@ import com.example.gateway.adapter.in.web.AccessIdentityGatewayFilter;
 import com.example.gateway.config.GatewayAuthProperties;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
-import java.net.URI;
+import java.security.KeyPair;
+import java.security.interfaces.RSAPublicKey;
+import io.jsonwebtoken.security.Jwks;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,14 +28,38 @@ import org.springframework.http.HttpMethod;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.netty.DisposableServer;
+import reactor.netty.http.server.HttpServer;
 
 @SpringBootTest
 @ActiveProfiles("test")
 @Import(MemoryRevocationConfiguration.class)
 class GatewayApplicationTests {
+
+    private static final KeyPair KEY = Jwts.SIG.RS256.keyPair().build();
+    private static DisposableServer jwks;
+
+    @DynamicPropertySource
+    static void registerJwks(DynamicPropertyRegistry properties) {
+        var body = "{\"keys\":[" + Jwks.json(Jwks.builder().key((RSAPublicKey) KEY.getPublic())
+                .id("test-key").build()) + "]}";
+        jwks = HttpServer.create().host("127.0.0.1").port(0).route(routes -> routes.get("/jwks",
+                (request, response) -> response.header("Content-Type", "application/json")
+                        .sendString(Mono.just(body)))).bindNow();
+        properties.add("gateway.auth.jwks-uri", () -> "http://127.0.0.1:" + jwks.port() + "/jwks");
+    }
+
+    @AfterAll
+    static void stopJwks() {
+        if (jwks != null) {
+            jwks.disposeNow();
+        }
+    }
 
     @Autowired
     private RouteLocator routeLocator;
@@ -60,8 +86,9 @@ class GatewayApplicationTests {
         var exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.method(HttpMethod.valueOf(method), externalPath + "?page=1")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken())
-                    .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged-account")
-                    .header(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER, "forged-token"));
+                    .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged-account", "another-account")
+                    .header(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER, "forged-token", "another-token")
+                    .body("payload"));
         var routes = matchingRoutes(exchange).collectList().block();
         assertThat(routes).as("matching routes for %s", externalPath).hasSize(1);
         Route route = routes.get(0);
@@ -85,9 +112,14 @@ class GatewayApplicationTests {
         assertThat(request.getURI().getRawPath()).isEqualTo(internalPath);
         assertThat(request.getURI().getRawQuery()).isEqualTo("page=1");
         assertThat(request.getMethod()).isEqualTo(HttpMethod.valueOf(method));
+        var body = org.springframework.core.io.buffer.DataBufferUtils.join(request.getBody()).block();
+        assertThat(body.toString(StandardCharsets.UTF_8)).isEqualTo("payload");
+        org.springframework.core.io.buffer.DataBufferUtils.release(body);
         assertThat(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION))
                 .isEqualTo(exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
         if (protectedPath) {
+            assertThat(request.getHeaders().get(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER)).hasSize(1);
+            assertThat(request.getHeaders().get(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER)).hasSize(1);
             assertThat(request.getHeaders().getFirst(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER))
                     .isEqualTo("account-uuid");
             var key = Keys.hmacShaKeyFor(authProperties.getInternalTokenSecret().getBytes(StandardCharsets.UTF_8));
@@ -116,14 +148,14 @@ class GatewayApplicationTests {
     }
 
     private String accessToken() {
-        var key = Keys.hmacShaKeyFor(authProperties.getAccessTokenSecret().getBytes(StandardCharsets.UTF_8));
         return Jwts.builder()
-                .id(UUID.randomUUID().toString())
+                .header().keyId("test-key").and()
                 .subject("account-uuid")
-                .claim("loginId", "user")
-                .claim("type", "access")
+                .issuer(authProperties.getIssuer())
+                .audience().add(authProperties.getAudience()).and()
+                .issuedAt(Date.from(Instant.now()))
                 .expiration(Date.from(Instant.now().plusSeconds(60)))
-                .signWith(key)
+                .signWith(KEY.getPrivate(), Jwts.SIG.RS256)
                 .compact();
     }
 

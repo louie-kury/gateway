@@ -1,7 +1,7 @@
 # application-local.yaml 로 복사한 뒤 게이트웨이를 실행한다.
 # 아래 값은 로컬 개발 전용(dev-only)이다. 운영 비밀이 아니다.
-# access-token-secret 은 인증 서비스 jwt.secret 과 같아야 한다.
-# internal-token-secret 은 인증 서비스 internal-auth.secret 과 같고, 액세스 토큰 비밀과는 달라야 한다.
+# issuer·audience·jwks-uri는 Auth 개발 계약을 따른다. 내 PC에서는 접근 가능한 내부 JWKS 주소를 지정한다.
+# internal-token-secret은 업무 서비스의 기존 내부 토큰 검증 키와 일치해야 한다.
 
 spring:
   data:
@@ -19,6 +19,8 @@ eureka:
 
 gateway:
   auth:
-    access-token-secret: spharos-jwt-secret-key-must-be-at-least-256-bits-long-for-hs256-algorithm
+    issuer: ${GATEWAY_AUTH_ISSUER:https://auth.dev.example.invalid}
+    audience: ${GATEWAY_AUTH_AUDIENCE:gateway-dev}
+    jwks-uri: ${GATEWAY_AUTH_JWKS_URI:http://auth-service:8080/.well-known/jwks.json}
     internal-token-secret: dev-only-internal-auth-secret-not-for-production-use-256bit
     internal-token-ttl: 60s

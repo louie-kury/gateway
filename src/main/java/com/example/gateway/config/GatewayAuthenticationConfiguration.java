@@ -1,6 +1,7 @@
 package com.example.gateway.config;
 
-import com.example.gateway.adapter.out.jwt.HmacAccessTokenVerifier;
+import com.example.gateway.adapter.out.jwt.JwksAccessTokenVerifier;
+import com.example.gateway.adapter.out.jwt.JwksPublicKeyProvider;
 import com.example.gateway.adapter.out.jwt.HmacInternalTokenIssuer;
 import com.example.gateway.application.domain.service.AuthenticateRequestService;
 import com.example.gateway.application.port.in.AuthenticateRequestUseCase;
@@ -14,19 +15,27 @@ import java.time.Duration;
 import javax.crypto.SecretKey;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
+import org.springframework.web.reactive.function.client.WebClient;
+import io.netty.channel.ChannelOption;
+import reactor.netty.http.client.HttpClient;
 
 @Configuration(proxyBeanMethods = false)
 public class GatewayAuthenticationConfiguration {
 
-    private final SecretKey accessKey;
+    private final GatewayAuthProperties properties;
     private final SecretKey internalKey;
     private final Duration internalTtl;
 
     public GatewayAuthenticationConfiguration(GatewayAuthProperties properties) {
-        this.accessKey = hmac(properties.getAccessTokenSecret(), "gateway.auth.access-token-secret");
+        this.properties = properties;
         this.internalKey = hmac(properties.getInternalTokenSecret(), "gateway.auth.internal-token-secret");
-        if (properties.getAccessTokenSecret().equals(properties.getInternalTokenSecret())) {
-            throw new IllegalStateException("액세스 토큰 비밀과 내부 토큰 비밀은 달라야 합니다.");
+        var uri = properties.getJwksUri();
+        if (properties.getIssuer() == null || properties.getIssuer().isBlank()
+                || properties.getAudience() == null || properties.getAudience().isBlank()
+                || uri == null || uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null
+                || !("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))) {
+            throw new IllegalStateException("gateway.auth issuer·audience·HTTP(S) JWKS 주소가 필요합니다.");
         }
         Duration ttl = properties.getInternalTokenTtl() == null
                 ? Duration.ofSeconds(60) : properties.getInternalTokenTtl();
@@ -38,7 +47,13 @@ public class GatewayAuthenticationConfiguration {
 
     @Bean
     VerifyAccessTokenPort accessTokenVerifier() {
-        return new HmacAccessTokenVerifier(accessKey);
+        var http = HttpClient.create().option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 1000)
+                .responseTimeout(Duration.ofSeconds(2)).followRedirect(false).disableRetry(true);
+        var client = WebClient.builder().clientConnector(new ReactorClientHttpConnector(http)).build();
+        var clock = Clock.systemUTC();
+        return new JwksAccessTokenVerifier(
+                new JwksPublicKeyProvider(client, properties.getJwksUri(), clock),
+                properties.getIssuer(), properties.getAudience(), clock);
     }
 
     @Bean
