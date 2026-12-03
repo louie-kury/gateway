@@ -65,10 +65,10 @@ spring:
               predicates:
                 - Path=/comment-service/api/**
 
-#            - id: notification-service
-#              uri: lb://notification-service
-#              predicates:
-#                - Path=/notification-service/api/**
+            - id: notification-service
+              uri: lb://notification-service
+              predicates:
+                - Path=/notification-service/api/**
 #
 #            - id: matching-service
 #              uri: lb://matching-service

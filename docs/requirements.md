@@ -4,7 +4,7 @@
 
 **기존 서비스 라우팅과 Swagger 집계를 유지하면서, Auth JWT를 검증하고 검증된 사용자 ID를 업무 서비스에 전달한다.** Auth는 자격 증명 검증과 토큰 발급, 업무 서비스는 업무별 인가를 담당한다.
 
-연동 작업은 [이슈 #17](https://github.com/louie-kury/gateway/issues/17)에서 관리한다. BFF 전체 구현·토큰 갱신·로그아웃·세션 관리는 별도 작업이다. 아래 운영 정책은 사용자 승인 사항이며, 구현 반영 여부는 현재 상태와 구분한다.
+연동 작업은 [이슈 #17](https://github.com/louie-kury/gateway/issues/17)에서 관리한다. BFF 구현·Redis 세션·쿠키와 실제 브라우저부터의 전체 연동은 [frontend #6](https://github.com/louie-kury/frontend/issues/6)에서 별도로 진행한다. Gateway #17의 서버 간 검증은 실제 BFF 없이 합의된 테스트 호출자로 진행할 수 있다. 토큰 갱신·Auth 로그아웃·세션 계약은 후속 작업이다. 아래 운영 정책은 사용자 승인 사항이며, 구현 반영 여부는 현재 상태와 구분한다.
 
 ## 현재 상태
 
@@ -12,7 +12,7 @@
 
 | 항목 | 확인한 상태 |
 | --- | --- |
-| 라우팅·Swagger | 아래 6개 업무 라우트와 서비스 문서 집계 구현 |
+| 라우팅·Swagger | 아래 7개 업무 라우트와 서비스 문서 집계 구현 |
 | Access JWT | `JwksAccessTokenVerifier`가 고정 JWKS의 RSA 공개키로 RS256·kid·서명·issuer·audience·sub·iat·exp를 검증. 기존 HMAC 토큰은 거부 |
 | 폐기 | jti 없는 Auth 토큰은 폐기 조회를 건너뜀. 기존 jti 조회 포트·Redis 어댑터는 보존 |
 | 신원 전달 | `AccessIdentityGatewayFilter`가 외부 신원 헤더를 제거하고 sub와 별도 내부 토큰을 설정. `Authorization`도 업무 서비스에 전달 |
@@ -35,9 +35,10 @@ Auth #35와 PR #36·#37은 `dev` 반영을 마쳤다. 사용자 확인 결과 G2
 | Pet | `/pet-service/api/**` | `lb://pet-service` | `/api/**` |
 | Media | `/media-service/api/**` | `lb://media-service` | `/api/**` |
 | Comment | `/comment-service/api/**` | `lb://comment-service` | `/api/**` |
+| Notification | `/notification-service/api/**` | `lb://notification-service` | `/api/**` |
 
 - `StripPrefix=1`로 첫 서비스명만 제거하고 Eureka를 통해 대상을 찾는다. HTTP 메서드·나머지 경로·쿼리·본문을 보존한다.
-- discovery locator는 비활성화한다. 주석 처리된 Moderation·Notification·Matching·Clinic은 활성 라우트가 아니다.
+- discovery locator는 비활성화한다. 주석 처리된 Moderation·Matching·Clinic은 활성 라우트가 아니다.
 - 라우트 존재와 익명 접근 허용은 별개다. 아래 예외 외 업무 요청은 인증한다.
 
 ### 공개 요청
@@ -172,19 +173,19 @@ TLS로 보호된 경로는 배포에서 확인한다. `Forwarded`나 `X-Forwarde
 
 | 검사 | 완료 조건 |
 | --- | --- |
-| 6개 라우트 | 각 서비스의 대표 요청이 올바른 대상·내부 경로로 전달되고 메서드·쿼리·본문과 공개/보호 구분이 유지됨 |
+| 7개 라우트 | 각 서비스의 대표 요청이 올바른 대상·내부 경로로 전달되고 메서드·쿼리·본문과 공개/보호 구분이 유지됨 |
 | Swagger | 목록·문서 중계·`servers` 접두사·UI 요청 경로 유지. 미등록 서비스·문서 하위 경로를 임의 공개하지 않음 |
 | JWT | 생성한 RSA 키·모의 JWKS로 정상 계약 수용. 서명 변조·잘못된 알고리즘/kid/issuer/audience·누락/잘못된 필수 클레임·만료·시간 경계 거부 |
 | 정책·장애 | 위 운영값의 시간 경계·동시 조회·재조회 제한·캐시 만료·키 교체를 검증. 키 확인 불가 503과 조회 후 미등록 kid 401을 구분하고, 유효한 캐시는 장애 중에도 사용 |
 | 신원 | 위조/중복 헤더 제거·검증된 sub 전달·내부 토큰 호환성 확인 |
-| 로그인 | BFF 인증 실패와 누락/중복/잘못된 IP 거부, 정상 신뢰 경로에서 IP 재설정. 실제 BFF 연동에서는 503만으로 로그인 상태를 삭제하지 않음 |
+| 로그인 | 테스트 호출자로 BFF 인증 실패와 누락/중복/잘못된 IP 거부, 정상 신뢰 경로에서 IP 재설정. 실제 BFF 연동과 503 시 세션 유지 검증은 frontend #6에서 수행 |
 
 ### 배포 서버 G28
 
 1. 실제 이미지·네트워크·설정과 Gateway의 직접 연결 피어를 확인한다. 신뢰 경로 준비와 Auth 측 승인 후 로그인을 활성화한다.
 2. Gateway 내부 네트워크에서 공개 JWKS·kid를 확인하고, 합의한 격리 계정으로 정상 로그인 200·no-store와 잘못된 비밀번호 401을 확인한다. IP별 10초/3회 제한의 429를 구분한다.
 3. 토큰은 외부 분석 사이트에 보내지 않고 메모리에서 검증한다. 보호 API의 사용자 ID·내부 토큰과 헤더 위조·미신뢰 피어/IP 거부를 확인한다.
-4. 6개 서비스의 대표 API와 Swagger 중계를 확인한다. 서비스 미기동·연결 실패와 인증 실패를 구분하며 확인하지 못한 서비스는 미검증으로 남긴다.
+4. 7개 서비스의 대표 API와 Swagger 중계를 확인한다. 서비스 미기동·연결 실패와 인증 실패를 구분하며 확인하지 못한 서비스는 미검증으로 남긴다.
 5. 합의한 계정·발급 토큰·임시 접근 정리와 설정 복구를 수행한다.
 
 Auth 단독 검증·Gateway 연동·실제 BFF 흐름을 구분한다. BFF가 없으면 합의된 테스트 호출자의 서버 간 검사로 기록하며 실제 BFF 연동 완료로 보고하지 않는다.

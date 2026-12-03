@@ -113,7 +113,8 @@ class GatewayApplicationTests {
             "GET, /board-service/api/posts/42, /api/posts/42, false",
             "GET, /pet-service/api/pets, /api/pets, true",
             "GET, /media-service/api/media, /api/media, true",
-            "POST, /comment-service/api/comment, /api/comment, true"
+            "POST, /comment-service/api/comment, /api/comment, true",
+            "GET, /notification-service/api/notifications, /api/notifications, true"
     })
     void routesToOwningService(String method, String externalPath, String internalPath, boolean protectedPath) {
         var exchange = MockServerWebExchange.from(
@@ -175,7 +176,7 @@ class GatewayApplicationTests {
     @ParameterizedTest
     @ValueSource(strings = {
             "/moderation-service/api/reports",
-            "/notification-service/api/notifications", "/matching-service/api/consultations",
+            "/matching-service/api/consultations",
             "/clinic-service/api/hospitals", "/unknown-service/api/boards",
             "/api/boards", "/api/auth/login", "/auth-service/api/boards",
             "/member-service/actuator", "/board-service/actuator"
