@@ -48,3 +48,5 @@ Set-Location -LiteralPath 'C:\Users\G24\Desktop\dev\gateway'
 작업 브랜치 → 검증·커밋 → `dev` PR·머지 → G28 검증 순서다. `main` 머지와 EC2 배포는 별도 단계다. 현재 CI는 `dev` push 후 개발 배포를 호출하므로 머지 전에 실제 워크플로·Runner·이미지·Compose 대상을 확인한다. 내 PC 참고 Compose로 배포 서버 적용 상태를 단정하지 않는다.
 
 Auth 설정 변경은 해당 저장소 지침과 별도 승인을 따른다. 검증 전 임시 계정·발급 토큰·접근 정리와 설정 복구 절차를 정하고, [배포 서버 검사](requirements.md#배포-서버-g28)로 연동을 확인한다.
+
+G28 관리 접속이 없을 때는 `inspect-dev.yml`의 읽기 전용 점검을 사용한다. #17 작업 브랜치에서 이 워크플로나 점검 스크립트를 push하면 기존 G28 실행기가 이미지 digest·네트워크·공개 설정과 비밀값의 준비 여부만 출력한다. 실행기 이름과 Compose 경로를 제한하며 컨테이너 재시작·이미지 갱신·로그인 활성화는 하지 않는다. 이 결과는 TLS 경로나 실제 로그인·업무 연동 검증을 대신하지 않는다. 내 PC에서는 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .github/scripts/inspect-dev.tests.ps1`로 비밀값 비노출과 실행기 제한을 검사한다.
