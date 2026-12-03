@@ -96,5 +96,6 @@ public class SwaggerUiConfiguration {
 						request -> ServerResponse.temporaryRedirect(URI.create("/swagger-ui/index.html")).build())
 				.resources("/swagger-ui/**", swaggerUiLocation)
 				.build();
+
 	}
 }
