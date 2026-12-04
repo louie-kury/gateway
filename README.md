@@ -10,20 +10,19 @@
 | [요구사항](docs/requirements.md) | 서버별 라우트·인증 계약·운영 정책·완료 기준 |
 | [아키텍처](docs/architecture.md) | 핵사고날 패키지·책임·의존 방향 |
 | [코드 컨벤션](docs/conventions.md) | Java·Swagger 작성 규칙 |
-| [개발 워크플로](docs/workflow.md) | 구현·검증·보고·개발 배포 환경 |
+| [개발 워크플로](docs/workflow.md) | 구현·검증·보고·개발 배포 흐름 |
 | [Git 규칙](docs/git.md) | 이슈·브랜치·커밋·PR·리뷰 |
 
 ## 내 PC 실행
 
-내 PC(G24)의 PowerShell에서 실행한다. Java toolchain과 의존성은 `build.gradle`, Gradle 실행 환경은 Wrapper를 확인한다. 예시 설정은 Auth 개발 계약의 RS256/JWKS 검증용이다. 내 PC에서는 실제 접근 가능한 Auth 내부 JWKS 주소를 `GATEWAY_AUTH_JWKS_URI`로 지정한다. `issuer`와 `audience`는 토큰 발급 설정과 일치해야 한다.
+내 PC의 PowerShell에서 저장소 루트를 기준으로 실행한다. Java toolchain과 의존성은 `build.gradle`, Gradle 실행 환경은 Wrapper를 확인한다. 예시 설정은 Auth 개발 계약의 RS256/JWKS 검증용이다. 내 PC에서는 실제 접근 가능한 Auth 내부 JWKS 주소를 `GATEWAY_AUTH_JWKS_URI`로 지정한다. `issuer`와 `audience`는 토큰 발급 설정과 일치해야 한다.
 
 ```powershell
-Set-Location -LiteralPath 'C:\Users\G24\Desktop\dev\gateway'
 Copy-Item application-local.example.yaml application-local.yaml
 .\gradlew.bat bootRun
 ```
 
-내 PC에서 실행한 Swagger UI는 http://localhost:8080/swagger-ui/index.html이다. G28 주소와 Compose 경로는 [개발 배포 환경](docs/workflow.md#환경과-개발-배포), 외부 경로와 공개 조건은 [서버별 라우팅](docs/requirements.md#서버별-라우팅)을 따른다.
+내 PC에서 실행한 Swagger UI는 http://localhost:8080/swagger-ui/index.html이다. 개발 배포 흐름은 [개발 워크플로](docs/workflow.md#개발-배포), 외부 경로와 공개 조건은 [서버별 라우팅](docs/requirements.md#서버별-라우팅)을 따른다.
 
 JWKS는 보호 요청에서 지연 조회한다. Auth 로그인·JWKS가 비활성 상태여도 Gateway는 기동하며, 필요한 키를 확인하지 못한 보호 요청은 503으로 차단한다. 기존 HMAC Access Token은 거부하므로 전환 후 재로그인이 필요하다. 내부 토큰은 기존 사용자 식별 클레임에 발급자·서비스 대상을 추가하며 상세 규격은 [내부 토큰 계약](docs/requirements.md#내부-토큰)을 따른다. Gateway 측 BFF 로그인 인증·IP 전달을 구현했다.
 

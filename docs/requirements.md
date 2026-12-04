@@ -19,9 +19,7 @@
 | 로그인 | Access Token 예외는 유지하며 BFF 전용 비밀값·직접 연결 피어·단일 IP를 검사. 미준비 시 503, 검증 실패 시 403 |
 | 오류 | 잘못된 토큰은 401, JWKS 확인 장애·조회 제한은 503. 후속 서비스 응답·오류는 기존 처리로 전달 |
 
-Auth #35와 PR #36·#37은 `dev` 반영을 마쳤다. 사용자 확인 결과 G28에서 로그인 200/401·내부 JWKS·JWT 서명/클레임 검증을 통과한 뒤 `AUTH_LOGIN_JWT_ENABLED=false`로 복구했다. 이는 Auth 단독 검증이며 Gateway/BFF 연동 완료를 뜻하지 않는다.
-
-인증 패키지 분리와 포트 기반 조립, RS256/JWKS 검증과 jti 없는 토큰 처리를 구현했다. 내부 HMAC 키·TTL과 JWKS 설정의 유효성 검사는 `GatewayAuthenticationConfiguration`에서 수행한다. Gateway 측 BFF 로그인 인증·IP 검증/재설정을 구현했다. 실제 Auth·업무 서비스 연동과 G28 적용 상태는 별도 검증한다.
+인증 패키지 분리와 포트 기반 조립, RS256/JWKS 검증과 jti 없는 토큰 처리를 구현했다. 내부 HMAC 키·TTL과 JWKS 설정의 유효성 검사는 `GatewayAuthenticationConfiguration`에서 수행한다. Gateway 측 BFF 로그인 인증·IP 검증/재설정을 구현했다. 실제 Auth·업무 서비스 연동과 배포 적용 상태는 별도 검증한다.
 
 ## 서버별 라우팅
 
@@ -84,7 +82,7 @@ Auth #35와 PR #36·#37은 `dev` 반영을 마쳤다. 사용자 확인 결과 G2
 
 위 값은 개발 전용이며 EC2 설정은 별도로 정한다. issuer는 식별값으로 JWKS 주소와 다르다. Gateway는 개인키를 보관하지 않는다. 현재 비활성화 상태에서 JWKS를 조회할 수 있다고 가정하지 않는다.
 
-Auth 기준 문서는 [API](https://github.com/louie-kury/KJH-auth-service/blob/dev/docs/api.md#gateway-로그인jwks-인계-35)·[보안](https://github.com/louie-kury/KJH-auth-service/blob/dev/docs/security.md)·[검증](https://github.com/louie-kury/KJH-auth-service/blob/dev/docs/testing.md)·[배포](https://github.com/louie-kury/KJH-auth-service/blob/dev/README.md#개발-서버-pc-적용)다. 내 PC 경로는 `C:\Users\G24\Desktop\dev\KJH-auth-service`다. `dev` 문서는 바뀔 수 있으므로 적용 커밋을 기록한다.
+Auth 기준 문서는 [API](https://github.com/louie-kury/KJH-auth-service/blob/dev/docs/api.md#gateway-로그인jwks-인계-35)·[보안](https://github.com/louie-kury/KJH-auth-service/blob/dev/docs/security.md)·[검증](https://github.com/louie-kury/KJH-auth-service/blob/dev/docs/testing.md)·[배포](https://github.com/louie-kury/KJH-auth-service/blob/dev/README.md#개발-서버-pc-적용)다. `dev` 문서는 바뀔 수 있으므로 적용 커밋을 기록한다.
 
 ## 인증 요구사항
 
@@ -229,7 +227,7 @@ TLS로 보호된 경로는 배포에서 확인한다. `Forwarded`나 `X-Forwarde
 
 배포 전 다음 입력과 절차를 확인한다. 준비되지 않은 로그인 경로를 먼저 활성화하지 않는다.
 
-- G28의 실제 BFF 피어·원본 IP 전달 경로·TLS 종료 위치
+- 실제 BFF 피어·원본 IP 전달 경로·TLS 종료 위치
 - Auth가 직접 관찰하는 Gateway 피어와 `AUTH_LOGIN_TRUSTED_PEERS`
 - BFF 비밀값의 주입·교체 절차와 위 403/503 응답 계약의 실제 BFF 반영
 - 긴급 키 폐기 시 Gateway 캐시 초기화 절차
@@ -239,7 +237,7 @@ TLS로 보호된 경로는 배포에서 확인한다. `Forwarded`나 `X-Forwarde
 
 아래는 완료 기준이며 현재 통과 기록이 아니다. 실행 명령과 결과 형식은 [개발 워크플로](workflow.md)를 따른다.
 
-### 내 PC
+### 기능별 기준
 
 | 검사 | 완료 조건 |
 | --- | --- |
@@ -250,12 +248,8 @@ TLS로 보호된 경로는 배포에서 확인한다. `Forwarded`나 `X-Forwarde
 | 신원 | 위조/중복 헤더 제거·검증된 sub 전달·내부 토큰 호환성 확인 |
 | 로그인 | 테스트 호출자로 BFF 인증 실패와 누락/중복/잘못된 IP 거부, 정상 신뢰 경로에서 IP 재설정. 실제 BFF 연동과 503 시 세션 유지 검증은 frontend #6에서 수행 |
 
-### 배포 서버 G28
+### 배포 환경 연동
 
-1. 실제 이미지·네트워크·설정과 Gateway의 직접 연결 피어를 확인한다. 신뢰 경로 준비와 Auth 측 승인 후 로그인을 활성화한다.
-2. Gateway 내부 네트워크에서 공개 JWKS·kid를 확인하고, 합의한 격리 계정으로 정상 로그인 200·no-store와 잘못된 비밀번호 401을 확인한다. IP별 10초/3회 제한의 429를 구분한다.
-3. 토큰은 외부 분석 사이트에 보내지 않고 메모리에서 검증한다. 보호 API의 사용자 ID·내부 토큰과 헤더 위조·미신뢰 피어/IP 거부를 확인한다.
-4. 7개 서비스의 대표 API와 Swagger 중계를 확인한다. 서비스 미기동·연결 실패와 인증 실패를 구분하며 확인하지 못한 서비스는 미검증으로 남긴다.
-5. 합의한 계정·발급 토큰·임시 접근 정리와 설정 복구를 수행한다.
+인증 연동 변경 시 기존 배포 경로에서 정상 로그인 200·no-store, 잘못된 비밀번호 401, 보호 API의 토큰 누락·변조 거부와 정상 토큰의 사용자 ID 전달을 확인한다. Auth의 IP별 10초/3회 제한이 적용되는 요청은 429와 인증 실패를 구분한다. 라우팅·Swagger 변경 시 영향받는 서비스의 대표 요청과 문서 중계를 확인한다.
 
-Auth 단독 검증·Gateway 연동·실제 BFF 흐름을 구분한다. BFF가 없으면 합의된 테스트 호출자의 서버 간 검사로 기록하며 실제 BFF 연동 완료로 보고하지 않는다.
+토큰은 외부 분석 사이트에 보내지 않는다. 서비스 미기동·연결 실패와 인증 실패를 구분하고, 확인하지 못한 서비스는 미검증으로 남긴다. Auth 단독 검증·Gateway 연동·실제 BFF 흐름을 구분하며, 테스트 호출자로 검사한 결과를 실제 BFF 연동 완료로 보고하지 않는다. 외부 연동에 사용한 계정·발급 토큰·임시 접근은 합의된 범위에서 정리한다.
