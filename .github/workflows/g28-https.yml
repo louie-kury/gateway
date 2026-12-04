@@ -63,3 +63,18 @@ jobs:
           DEV_COMPOSE_DIR: ${{ vars.DEV_COMPOSE_DIR }}
           HTTPS_ACTION: ${{ inputs.action }}
         run: .\.github\scripts\g28-https.ps1 -Action $env:HTTPS_ACTION
+      - name: 후속 Auth 요청 도구 확인
+        if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true
+        shell: powershell
+        env:
+          DEV_COMPOSE_DIR: ${{ vars.DEV_COMPOSE_DIR }}
+        run: |
+          if ($env:RUNNER_NAME -ne 'G28' -or $env:DEV_COMPOSE_DIR -ne 'C:\Users\G28\Desktop\docker-compose') {
+              throw '승인된 G28 경로가 아닙니다.'
+          }
+          $ids = @(& docker compose -f "$env:DEV_COMPOSE_DIR\docker-compose.yml" ps --quiet auth-service)
+          if ($LASTEXITCODE -ne 0 -or $ids.Count -ne 1) { throw 'Auth 컨테이너 확인 실패' }
+          $tool = @(& docker exec $ids[0] sh -c 'command -v curl || command -v wget || true' 2>&1)
+          if ($LASTEXITCODE -ne 0) { throw 'Auth 요청 도구 조회 실패' }
+          [pscustomobject]@{ authCurlAvailable = [bool]($tool -match '/curl$');
+              authWgetAvailable = [bool]($tool -match '/wget$') } | ConvertTo-Json

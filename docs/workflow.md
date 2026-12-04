@@ -70,7 +70,13 @@ G28 관리 접속이 없을 때는 `inspect-dev.yml`의 읽기 전용 점검을 
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .github/scripts/g28-https.tests.ps1
 ```
 
-`g28-https.yml`의 push/PR 실행은 자체검사만 수행한다. 수동 실행은 별도 실행 승인을 받은 뒤 action과 `execution_approved`를 명시해야 한다. GitHub의 workflow_dispatch는 기본 브랜치에 워크플로 파일이 있어야 사용할 수 있으므로 이 작업만을 위해 main 반영이나 EC2 배포를 진행하지 않는다.
+`g28-https.yml`의 push/PR 실행은 자원 없는 자체검사와 G28 지침 조회만 수행한다. 수동 실행은 별도 실행 승인을 받은 뒤 action과 `execution_approved`를 명시해야 한다. 이 저장소에서는 등록된 워크플로 ID와 작업 브랜치 ref를 지정한 API 실행을 확인했다. UI에 표시되지 않는다고 main 반영이나 EC2 배포를 진행하지 않는다. 수동 실행 후에는 후속 가입 준비용 Auth 컨테이너의 curl/wget 존재 여부만 조회한다.
+
+**내 PC G24**에서 승인된 소스 ref를 대상으로 검증을 요청하는 예시는 다음과 같다. `Prepare`와 `Cleanup`도 같은 방법으로 명시적으로 선택한다.
+
+```powershell
+gh workflow run 440450912 --repo louie-kury/gateway --ref feat/17-auth-jwks-validation -f action=Verify -F execution_approved=true
+```
 
 수동 워크플로를 사용할 수 없으면 **배포 서버 G28**에서 승인된 커밋이 체크아웃된 Gateway 실행기 작업 디렉터리(`C:\Users\G28\Desktop\actions-runner\_work\gateway\gateway`)를 확인한 뒤 아래처럼 실행할 수 있다. 소스의 신뢰성과 G28 상위 경로·배포 지침도 먼저 확인한다. `RUNNER_NAME=G28`, `DEV_COMPOSE_DIR=C:\Users\G28\Desktop\docker-compose`는 실제 G28 환경에서만 설정하며 기존 값은 작업 후 복구한다. 다음은 실행 승인 전에는 실행하지 않는다.
 
