@@ -29,6 +29,13 @@ try {
     $auth.Config.Env = @('MYSQL_URL=jdbc:mysql://outside.invalid/svc_identity','MYSQL_USERNAME=auth_user',"MYSQL_PASSWORD=$canary")
     Assert-AccountRejected { Get-AccountContext }
     $auth.Config.Env = $originalEnv
+    $auth.Config.Env = @('MYSQL_URL=jdbc:mysql://outside.invalid/wrong',
+        'SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/svc_identity','SPRING_DATASOURCE_USERNAME=auth_user',
+        "SPRING_DATASOURCE_PASSWORD=$canary")
+    Assert-AccountCheck ((Get-AccountContext).schema -eq 'svc_identity')
+    $auth.Config.Env += 'SPRING_DATASOURCE_URL='
+    Assert-AccountRejected { Get-AccountContext }
+    $auth.Config.Env = $originalEnv
     $database.Config.Image = 'example/unrelated:test'
     Assert-AccountRejected { Get-AccountContext }
     $database.Config.Image = 'mysql:8.4'

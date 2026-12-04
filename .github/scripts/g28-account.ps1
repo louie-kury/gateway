@@ -35,9 +35,16 @@ function Get-AccountContext {
     if ($auth.Count -ne 1) { throw 'Auth 하나를 식별해야 합니다.' }
     $values = @{}
     foreach ($entry in $auth[0].Config.Env) { $pair = $entry.Split('=', 2); if ($pair.Count -eq 2) { $values[$pair[0]] = $pair[1] } }
+    foreach ($property in @('URL', 'USERNAME', 'PASSWORD')) {
+        if ($values.ContainsKey("SPRING_DATASOURCE_$property")) {
+            $values["MYSQL_$property"] = $values["SPRING_DATASOURCE_$property"]
+        }
+    }
     $script:accountStage = 'context-database-url'
-    try { $uri = [uri]($values.MYSQL_URL -replace '^jdbc:', '') }
-    catch { throw 'Auth DB 주소를 해석할 수 없습니다.' }
+    $uri = $null
+    if (-not [uri]::TryCreate(($values.MYSQL_URL -replace '^jdbc:', ''), [UriKind]::Absolute, [ref]$uri)) {
+        throw 'Auth DB 주소를 해석할 수 없습니다.'
+    }
     $schema = $uri.AbsolutePath.TrimStart('/')
     if ($uri.Scheme -ne 'mysql' -or $schema -notmatch '^[A-Za-z0-9_]+$' -or $uri.UserInfo) {
         throw '승인된 형식의 MySQL 주소가 아닙니다.'
