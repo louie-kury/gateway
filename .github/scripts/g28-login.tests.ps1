@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot\g28-login.ps1"
+. "$PSScriptRoot\g28-login.ps1" -Operation Run
+Assert-LoginCheck ($Operation -ceq 'Run') 'requested-operation-preserved'
 
 function Assert-LoginRejected {
     param([scriptblock]$Call)
@@ -27,7 +28,8 @@ $claims = @{ iss = 'gateway'; aud = @('gateway-auth17-probe'); sub = $uuid; acco
     iat = $now; exp = $now + 60; jti = $uuid }
 foreach ($case in @(@{ secret = ('x' * 32); alg = 'HS256' }, @{ secret = ('x' * 48); alg = 'HS384' },
     @{ secret = ('x' * 64); alg = 'HS512' }, @{ secret = ('A' * 63) + '='; alg = 'HS512' },
-    @{ secret = ' ' + ('x' * 30) + ' '; alg = 'HS256' })) {
+    @{ secret = ' ' + ('x' * 30) + ' '; alg = 'HS256' },
+    @{ secret = (([string][char]0xD55C) * 16); alg = 'HS384' })) {
     $token = New-TestJwt @{ alg = $case.alg } $claims $case.secret
     Assert-LoginInternalToken $token $case.secret $uuid
     Assert-LoginRejected { Assert-LoginInternalToken $token ('wrong' * 13) $uuid }
@@ -72,6 +74,10 @@ Assert-LoginCheck ($response.status -eq 200 -and $response.headers['cache-contro
 Assert-LoginCheck (($capturedArguments -join ' ') -notmatch 'TEST_ONLY' -and $capturedInput -match 'TEST_ONLY_CANARY' -and
     $capturedInput -match 'cacert' -and $capturedInput -notmatch 'insecure') 'stdin-tls'
 Assert-LoginRejected { Invoke-LoginRequest '/test' @("X-Injected: value`r`nOther: bad") }
+$redisPassword = '  ' + ([string][char]0xD55C) + ' TEST_ONLY_REDIS  '
+Invoke-LoginRedis 'test-container' @{ REDIS_PASSWORD = $redisPassword } @('PING') | Out-Null
+Assert-LoginCheck (($capturedArguments -join ' ') -notmatch 'TEST_ONLY_REDIS' -and
+    $capturedInput -ceq ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($redisPassword)) + "`n")) 'redis-stdin-utf8'
 
 $script:testRedis = @{ Id = ('b' * 64); Config = @{ Image = 'redis:8' }; State = @{ Running = $true };
     NetworkSettings = @{ Networks = @{ 'docker-compose_default' = @{ Aliases = @('redis-auth') } };

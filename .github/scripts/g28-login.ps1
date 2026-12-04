@@ -12,7 +12,7 @@ $untrustedName = 'gateway-auth17-untrusted'
 
 function Assert-LoginCheck {
     param($Condition, [string]$Check)
-    if (-not $Condition) { $script:loginFailedCheck = $Check; throw 'Login verification check failed.' }
+    if (-not $Condition) { throw "Login verification check failed: $Check." }
 }
 
 function Get-LoginEnvironment {
@@ -73,6 +73,19 @@ function Get-LoginRedis {
     })
     Assert-LoginCheck ($matches.Count -eq 1) 'redis-provider'
     return $matches[0]
+}
+
+function Invoke-LoginRedis {
+    param([string]$Id, $AuthEnvironment, [string[]]$Arguments)
+    $password = if ($AuthEnvironment.ContainsKey('SPRING_DATA_REDIS_PASSWORD')) {
+        $AuthEnvironment.SPRING_DATA_REDIS_PASSWORD } else { $AuthEnvironment.REDIS_PASSWORD }
+    $username = if ($AuthEnvironment.SPRING_DATA_REDIS_USERNAME) { $AuthEnvironment.SPRING_DATA_REDIS_USERNAME } else { $AuthEnvironment.REDIS_USERNAME }
+    Assert-LoginCheck ($password -notmatch '[\r\n]' -and (-not $username -or $username -cmatch '^[A-Za-z0-9_-]+$')) 'redis-credential-shape'
+    $read = 'IFS= read -r AUTH17_REDIS64; if [ -n "$AUTH17_REDIS64" ]; then REDISCLI_AUTH=$(printf %s "$AUTH17_REDIS64" | tr -d "\r\n" | base64 -d) || exit 1; export REDISCLI_AUTH; else unset REDISCLI_AUTH; fi; exec redis-cli --no-auth-warning "$@"'
+    $cliArguments = @('exec', '-i', $Id, 'sh', '-c', $read, 'sh')
+    if ($username) { $cliArguments += @('--user', $username) }
+    $inputText = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$password)) + "`n"
+    return Invoke-AccountDocker ($cliArguments + $Arguments) $inputText
 }
 
 function Get-LoginShape {
@@ -228,12 +241,11 @@ function Remove-LoginRefresh {
     $key = 'auth:login:refresh:' + $script:loginState.refreshHash
     $lua = "local v=redis.call('GET',KEYS[1]); if not v then return 0 end; if v~=ARGV[1] then return -1 end; return redis.call('DEL',KEYS[1])"
     # A single EVAL compares the owner and removes only the record issued by this run.
-    $resp = @('EVAL', $lua, '1', $key, $script:loginState.uuid)
-    $command = '*' + $resp.Count + "`r`n"
-    foreach ($part in $resp) { $command += '$' + [Text.Encoding]::UTF8.GetByteCount($part) + "`r`n" + $part + "`r`n" }
-    $result = @(Invoke-AccountDocker @('exec', '-i', $redis.Id, 'redis-cli', '--pipe') $command)
-    Assert-LoginCheck (($result -join ' ') -match 'errors: 0, replies: 1') 'refresh-delete-transport'
-    $remaining = @(Invoke-HttpsDocker @('exec', $redis.Id, 'redis-cli', 'EXISTS', $key))
+    $authEnvironment = @{}
+    foreach ($property in $script:loginState.authEnvironment.PSObject.Properties) { $authEnvironment[$property.Name] = $property.Value }
+    $result = @(Invoke-LoginRedis $redis.Id $authEnvironment @('EVAL', $lua, '1', $key, $script:loginState.uuid))
+    Assert-LoginCheck ($result.Count -eq 1 -and $result[0] -in @('0', '1')) 'refresh-delete-owner'
+    $remaining = @(Invoke-LoginRedis $redis.Id $authEnvironment @('EXISTS', $key))
     Assert-LoginCheck ($remaining.Count -eq 1 -and $remaining[0] -eq '0') 'refresh-deleted'
 }
 
@@ -248,6 +260,24 @@ function Remove-LoginResources {
     Assert-LoginCheck ($script:loginState.owner -cmatch '^[a-f0-9]{32}$') 'state-owner'
     if ($script:loginState.authTouched) { Set-LoginAuth $false }
     Assert-HttpsAuthDisabled
+    if ($script:loginState.authTouched) {
+        $restoredAuth = Get-LoginAuth
+        $healthy = $false
+        for ($attempt = 0; $attempt -lt 40; $attempt++) {
+            try {
+                $health = @(Invoke-AccountDocker @('exec', $restoredAuth.Id, 'curl', '--silent', '--show-error',
+                    '--max-time', '3', '--noproxy', '*', '--output', '/dev/null', '--write-out', '%{http_code}',
+                    'http://127.0.0.1:8080/actuator/health') '')
+                $healthy = $health.Count -eq 1 -and $health[0] -eq '200'
+            } catch { }
+            if ($healthy) { break }; Start-Sleep -Seconds 2
+        }
+        Assert-LoginCheck $healthy 'restored-auth-health'
+        $disabledJwks = @(Invoke-AccountDocker @('exec', $restoredAuth.Id, 'curl', '--silent', '--show-error',
+            '--max-time', '3', '--noproxy', '*', '--output', '/dev/null', '--write-out', '%{http_code}',
+            'http://127.0.0.1:8080/.well-known/jwks.json') '')
+        Assert-LoginCheck ($disabledJwks.Count -eq 1 -and $disabledJwks[0] -eq '404') 'restored-jwks-disabled'
+    }
     Remove-LoginRefresh
     foreach ($name in @($callerName, $untrustedName, $probeName, $containerName)) {
         $ids = @(Invoke-HttpsDocker @('ps', '--all', '--quiet', '--filter', "name=^/$name`$"))
@@ -266,6 +296,10 @@ function Remove-LoginResources {
     Invoke-G28Https 'Cleanup' | Out-Null
     $original = Read-HttpsContainer $script:loginState.originalGatewayId
     Assert-HttpsSource $original
+    $request = [Net.HttpWebRequest]::Create('http://192.168.10.137:8080/actuator/health')
+    $request.Proxy = $null; $request.Timeout = 5000
+    $response = $request.GetResponse()
+    try { Assert-LoginCheck ([int]$response.StatusCode -eq 200) 'original-gateway-health' } finally { $response.Dispose() }
     $allowed = @('state.json', 'auth-override.json', 'gateway.env', 'server.pem', 'Auth17Probe.class')
     Assert-LoginCheck (@(Get-ChildItem -LiteralPath $loginDirectory -Force | Where-Object {
         $_.Name -notin $allowed -or $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
@@ -295,11 +329,8 @@ function Invoke-G28Login {
     Assert-HttpsSource $original
     $script:loginStage = 'redis-provider'
     $redis = Get-LoginRedis $authEnv
-    $redisEnv = Get-LoginEnvironment $redis
-    Assert-LoginCheck (-not $authEnv.SPRING_DATA_REDIS_PASSWORD -and -not $authEnv.REDIS_PASSWORD -and
-        -not $redisEnv.REDIS_PASSWORD) 'redis-auth-precondition'
     $script:loginStage = 'redis-ping'
-    $ping = @(Invoke-HttpsDocker @('exec', $redis.Id, 'redis-cli', 'PING'))
+    $ping = @(Invoke-LoginRedis $redis.Id $authEnv @('PING'))
     Assert-LoginCheck ($ping.Count -eq 1 -and $ping[0] -eq 'PONG') 'redis-cleanup-ready'
     $script:loginStage = 'compose-read'
     $composeFile = Join-Path $env:DEV_COMPOSE_DIR 'docker-compose.yml'
@@ -472,7 +503,7 @@ function Invoke-G28Login {
 if ($MyInvocation.InvocationName -ne '.') {
     try { Invoke-G28Login $Operation | ConvertTo-Json -Depth 4 }
     catch {
-        $check = if ($script:loginFailedCheck -cmatch '^[a-z0-9-]+$') { $script:loginFailedCheck } else { 'protected-error' }
+        $check = if ($_.Exception.Message -cmatch '^Login verification check failed: ([a-z0-9-]+)\.$') { $Matches[1] } else { 'protected-error' }
         @{ operation = $Operation; succeeded = $false; check = $check; stage = $script:loginStage;
             sourceLine = $_.InvocationInfo.ScriptLineNumber } | ConvertTo-Json
         Write-Error 'G28 로그인 검증이 실패했습니다. 비밀값 보호를 위해 원문은 출력하지 않습니다.'; exit 1
