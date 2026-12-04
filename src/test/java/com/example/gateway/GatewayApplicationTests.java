@@ -106,8 +106,8 @@ class GatewayApplicationTests {
     @ParameterizedTest(name = "{0} {1} -> {2}")
     @CsvSource({
             "POST, /auth-service/api/auth/login, /api/auth/login, false",
-            "POST, /auth-service/api/auth/signup/email/code, /api/auth/signup/email/code, true",
-            "POST, /auth-service/api/auth/signup/caregiver, /api/auth/signup/caregiver, true",
+            "POST, /auth-service/api/auth/signup/email/code, /api/auth/signup/email/code, false",
+            "POST, /auth-service/api/auth/signup/caregiver, /api/auth/signup/caregiver, false",
             "GET, /member-service/api/members/me, /api/members/me, true",
             "GET, /board-service/api/boards, /api/boards, false",
             "GET, /board-service/api/posts/42, /api/posts/42, false",

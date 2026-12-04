@@ -1,0 +1,89 @@
+name: G28 임시 HTTPS 준비
+
+on:
+  push:
+    branches: [feat/17-auth-jwks-validation]
+    paths:
+      - .github/scripts/g28-https.ps1
+      - .github/scripts/g28-https.tests.ps1
+      - .github/workflows/g28-https.yml
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/scripts/g28-https.ps1
+      - .github/scripts/g28-https.tests.ps1
+      - .github/workflows/g28-https.yml
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [Verify, Prepare, Cleanup]
+        default: Verify
+      execution_approved:
+        description: 해당 G28 작업의 별도 실행 승인을 받은 경우에만 선택
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'compose-deploy-dev' || format('g28-https-check-{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: false
+
+jobs:
+  self-check:
+    name: https-self-check
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 자원 생성 없는 자체검사
+        shell: powershell
+        run: .\.github\scripts\g28-https.tests.ps1
+  verify-script:
+    needs: self-check
+    if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: G28 상위 경로와 배포 지침 확인
+        shell: powershell
+        run: |
+          if ($env:RUNNER_NAME -ne 'G28') { throw 'G28 실행기가 아닙니다.' }
+          foreach ($path in @('C:\AGENTS.md', 'C:\Users\AGENTS.md', 'C:\Users\G28\AGENTS.md',
+              'C:\Users\G28\AppData\AGENTS.md', 'C:\Users\G28\AppData\Local\AGENTS.md',
+              'C:\Users\G28\AppData\Local\Temp\AGENTS.md', 'C:\Users\G28\Desktop\AGENTS.md',
+              'C:\Users\G28\Desktop\docker-compose\AGENTS.md')) {
+              if (Test-Path -LiteralPath $path) {
+                  Write-Output "Instructions: $path"
+                  Get-Content -LiteralPath $path -Encoding UTF8
+              } else { Write-Output "No instructions: $path" }
+          }
+      - name: 별도 승인된 작업만 실행
+        if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true
+        shell: powershell
+        env:
+          DEV_COMPOSE_DIR: ${{ vars.DEV_COMPOSE_DIR }}
+          HTTPS_ACTION: ${{ inputs.action }}
+        run: .\.github\scripts\g28-https.ps1 -Action $env:HTTPS_ACTION
+      - name: 후속 Auth 요청 도구 확인
+        if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true
+        shell: powershell
+        env:
+          DEV_COMPOSE_DIR: ${{ vars.DEV_COMPOSE_DIR }}
+        run: |
+          if ($env:RUNNER_NAME -ne 'G28' -or $env:DEV_COMPOSE_DIR -ne 'C:\Users\G28\Desktop\docker-compose') {
+              throw '승인된 G28 경로가 아닙니다.'
+          }
+          $ids = @(& docker compose -f "$env:DEV_COMPOSE_DIR\docker-compose.yml" ps --quiet auth-service)
+          if ($LASTEXITCODE -ne 0 -or $ids.Count -ne 1) { throw 'Auth 컨테이너 확인 실패' }
+          $tool = @(& docker exec $ids[0] sh -c 'command -v curl || command -v wget || true' 2>&1)
+          if ($LASTEXITCODE -ne 0) { throw 'Auth 요청 도구 조회 실패' }
+          [pscustomobject]@{ authCurlAvailable = [bool]($tool -match '/curl$');
+              authWgetAvailable = [bool]($tool -match '/wget$') } | ConvertTo-Json

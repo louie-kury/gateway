@@ -23,6 +23,6 @@
 | Java·테스트 작성·코드 리뷰 | [코드 컨벤션](docs/conventions.md) |
 | 승인·구현·검증·배포 | [개발 워크플로](docs/workflow.md) |
 | 이슈·브랜치·커밋·PR·리뷰 | [Git 및 GitHub 규칙](docs/git.md) |
-| 기능·인증 계약·미정 정책·완료 기준 | [요구사항](docs/requirements.md) |
+| 기능·인증 계약·운영 정책·완료 기준 | [요구사항](docs/requirements.md) |
 
 계약과 규칙은 담당 문서 한 곳에서 관리하고 다른 문서에서는 링크로 참조한다. 이슈별 계획과 진행 상황은 GitHub 이슈에 기록한다.

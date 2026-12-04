@@ -49,6 +49,12 @@ Auth #35와 PR #36·#37은 `dev` 반영을 마쳤다. 사용자 확인 결과 G2
 | --- | --- |
 | POST | `/auth-service/api/auth/sign-up` |
 | POST | `/auth-service/api/auth/login` |
+| POST | `/auth-service/api/auth/signup/caregiver` |
+| POST | `/auth-service/api/auth/signup/login-id/check` |
+| POST | `/auth-service/api/auth/signup/nickname/check` |
+| POST | `/auth-service/api/auth/signup/email/code` |
+| POST | `/auth-service/api/auth/signup/email/verify` |
+| POST | `/auth-service/api/auth/signup/email/proof/revoke` |
 | GET | `/board-service/api/boards` |
 | GET | `/board-service/api/posts` |
 | GET | `/board-service/api/posts/{postId}` |

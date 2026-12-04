@@ -6,6 +6,7 @@ import com.example.gateway.application.port.in.AuthenticateRequestUseCase;
 import com.example.gateway.application.domain.model.InvalidAccessTokenException;
 import com.example.gateway.application.domain.model.AccessTokenVerificationUnavailableException;
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +31,15 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     public static final String ACCOUNT_ID_HEADER = "X-Account-Id";
     public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
     private static final String BEARER_PREFIX = "Bearer ";
+    private static final Set<String> PUBLIC_AUTH_POST_PATHS = Set.of(
+            "/auth-service/api/auth/sign-up",
+            "/auth-service/api/auth/login",
+            "/auth-service/api/auth/signup/caregiver",
+            "/auth-service/api/auth/signup/login-id/check",
+            "/auth-service/api/auth/signup/nickname/check",
+            "/auth-service/api/auth/signup/email/code",
+            "/auth-service/api/auth/signup/email/verify",
+            "/auth-service/api/auth/signup/email/proof/revoke");
     private static final Pattern PUBLIC_POST_PATH = Pattern.compile("/board-service/api/posts(?:/[a-zA-Z0-9_-]+)?");
 
     private final AuthenticateRequestUseCase authenticateRequest;
@@ -85,7 +95,7 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
             return false;
         }
         if (HttpMethod.POST.equals(request.getMethod())
-                && ("/auth-service/api/auth/sign-up".equals(path) || "/auth-service/api/auth/login".equals(path))) {
+                && PUBLIC_AUTH_POST_PATHS.contains(path)) {
             return false;
         }
         return true;
