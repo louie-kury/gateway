@@ -59,14 +59,76 @@ function Get-AccountContext {
         usernameShapeValid = [bool]($values.MYSQL_USERNAME -match '^[A-Za-z0-9_]+$');
         passwordConfigured = -not [string]::IsNullOrEmpty($values.MYSQL_PASSWORD);
         passwordLineSafe = [bool]($values.MYSQL_PASSWORD -notmatch '[\r\n]') }
+    if ($database.Count -eq 0) { $database = @(Get-NativeAccountDatabase $uri) }
     if ($database.Count -ne 1 -or $uri.Port -notin @(-1, 3306) -or
         $values.MYSQL_USERNAME -notmatch '^[A-Za-z0-9_]+$' -or [string]::IsNullOrEmpty($values.MYSQL_PASSWORD) -or
         $values.MYSQL_PASSWORD -match '[\r\n]') { throw 'G28 Compose의 DB로 확인되지 않아 쓰지 않습니다.' }
     return [pscustomobject]@{ auth = $auth[0]; database = $database[0]; schema = $schema; values = $values }
 }
 
+function Get-NativeAccountDatabase {
+    param([uri]$Uri)
+    if ($Uri.Host -ne '192.168.10.137' -or $Uri.Port -ne 3306 -or
+        @(Get-NetIPAddress -IPAddress $Uri.Host -ErrorAction Stop).Count -eq 0) {
+        throw 'G28 자체 DB 주소로 확인되지 않습니다.'
+    }
+    $owners = @(Get-NetTCPConnection -State Listen -LocalPort 3306 -ErrorAction Stop |
+        Where-Object { $_.LocalAddress -in @($Uri.Host, '0.0.0.0', '::') } |
+        Select-Object -ExpandProperty OwningProcess -Unique)
+    if ($owners.Count -ne 1) { throw 'G28 DB 수신 프로세스를 하나로 확인하지 못했습니다.' }
+    $process = Get-Process -Id $owners[0] -ErrorAction Stop
+    if ($process.ProcessName -ne 'mysqld' -or -not $process.Path -or
+        [IO.Path]::GetFullPath($process.Path) -notlike 'C:\Program Files\MySQL\*\bin\mysqld.exe') {
+        throw '포트 전달이 아닌 G28 MySQL 프로세스로 확인되지 않습니다.'
+    }
+    $client = Join-Path ([IO.Path]::GetDirectoryName($process.Path)) 'mysql.exe'
+    if (-not (Test-Path -LiteralPath $client) -or
+        ((Get-Item -LiteralPath $client).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw '같은 MySQL 설치의 실제 클라이언트를 확인하지 못했습니다.'
+    }
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $id = ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($process.Path + ':3306')))).Replace('-','').ToLowerInvariant() }
+    finally { $hash.Dispose() }
+    return [pscustomobject]@{ Id = $id; provider = 'windows-mysql'; client = $client; host = $Uri.Host }
+}
+
+function New-AccountMysqlProcess {
+    param($Context)
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $Context.database.client
+    $start.Arguments = '--protocol=TCP --host=' + $Context.database.host +
+        ' --port=3306 --batch --skip-column-names --default-character-set=utf8mb4 --user=' +
+        $Context.values.MYSQL_USERNAME + ' ' + $Context.schema
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.EnvironmentVariables['MYSQL_PWD'] = $Context.values.MYSQL_PASSWORD
+    return $start
+}
+
 function Invoke-AccountSql {
     param($Context, [string]$Sql)
+    if ($Context.database.provider -eq 'windows-mysql') {
+        $process = New-Object Diagnostics.Process
+        $process.StartInfo = New-AccountMysqlProcess $Context
+        try {
+            $process.Start() | Out-Null
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            $process.StandardInput.WriteLine($Sql)
+            $process.StandardInput.Close()
+            if (-not $process.WaitForExit(10000)) { $process.Kill(); throw 'DB 요청 시간 초과' }
+            $text = $stdout.GetAwaiter().GetResult()
+            $errorText = $stderr.GetAwaiter().GetResult()
+            $script:accountNativeExit = $process.ExitCode
+            if ($errorText -match '(?m)^ERROR\s+(\d{4})\s') { $script:accountMysqlError = [int]$Matches[1] }
+            if ($process.ExitCode -ne 0) { throw 'G28 DB 요청 실패' }
+            return @($text -split '\r?\n' | Where-Object { $_ -ne '' })
+        } catch { throw '보호된 G28 DB 요청이 실패했습니다. 원문은 출력하지 않습니다.' }
+        finally { $process.Dispose() }
+    }
     $arguments = @('exec', '-i', $Context.database.Id, 'sh', '-c',
         'IFS= read -r MYSQL_PWD; export MYSQL_PWD; exec mysql --batch --skip-column-names --default-character-set=utf8mb4 --user="$1" "$2"',
         '--', $Context.values.MYSQL_USERNAME, $Context.schema)
@@ -133,6 +195,7 @@ function Invoke-G28Account {
     if ($connection.Count -ne 1 -or $connection[0] -ne '1') { throw 'G28 DB 접속을 확인하지 못했습니다.' }
     if ($ActionName -eq 'Inspect') {
         return [pscustomobject]@{ operation = 'Inspect'; localDatabaseConfirmed = $true;
+            nativeDatabase = [bool]($context.database.provider -eq 'windows-mysql');
             mailConfigured = [bool]($context.values.BREVO_API_KEY -and $context.values.BREVO_SENDER_EMAIL -and
                 $context.values.VERIFICATION_CODE_HMAC_KEY) }
     }

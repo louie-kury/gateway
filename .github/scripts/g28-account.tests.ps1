@@ -29,6 +29,22 @@ try {
     $auth.Config.Env = @('MYSQL_URL=jdbc:mysql://outside.invalid/svc_identity','MYSQL_USERNAME=auth_user',"MYSQL_PASSWORD=$canary")
     Assert-AccountRejected { Get-AccountContext }
     $auth.Config.Env = $originalEnv
+    $nativeName = 'mysqld'
+    function Get-NetIPAddress { param($IPAddress, $ErrorAction) return @{ IPAddress = $IPAddress } }
+    function Get-NetTCPConnection { param($State, $LocalPort, $ErrorAction) return [pscustomobject]@{ LocalAddress = '0.0.0.0'; OwningProcess = 77 } }
+    function Get-Process { param($Id, $ErrorAction) return @{ ProcessName = $nativeName; Path = 'C:\Program Files\MySQL\MySQL Server 8.4\bin\mysqld.exe' } }
+    function Test-Path { param($LiteralPath) return $true }
+    function Get-Item { param($LiteralPath) return @{ Attributes = [IO.FileAttributes]::Normal } }
+    $native = Get-NativeAccountDatabase ([uri]'mysql://192.168.10.137:3306/svc_identity')
+    Assert-AccountCheck ($native.provider -eq 'windows-mysql' -and $native.Id -match '^[a-f0-9]{64}$')
+    $nativeName = 'ssh'
+    Assert-AccountRejected { Get-NativeAccountDatabase ([uri]'mysql://192.168.10.137:3306/svc_identity') }
+    $nativeName = 'mysqld'
+    $nativeContext = [pscustomobject]@{ database = $native; schema = 'svc_identity'; values = $context.values }
+    $nativeStart = New-AccountMysqlProcess $nativeContext
+    Assert-AccountCheck ($nativeStart.EnvironmentVariables['MYSQL_PWD'] -eq $canary -and
+        $nativeStart.Arguments -notmatch [regex]::Escape($canary) -and $nativeStart.CreateNoWindow -and
+        $nativeStart.Arguments.Contains('--host=192.168.10.137'))
     $auth.Config.Env = @('MYSQL_URL=jdbc:mysql://outside.invalid/wrong',
         'SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/svc_identity','SPRING_DATASOURCE_USERNAME=auth_user',
         "SPRING_DATASOURCE_PASSWORD=$canary")
