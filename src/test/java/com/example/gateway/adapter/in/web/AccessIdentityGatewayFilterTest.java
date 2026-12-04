@@ -42,6 +42,12 @@ class AccessIdentityGatewayFilterTest {
     @CsvSource({
             "POST, /auth-service/api/auth/login",
             "POST, /auth-service/api/auth/sign-up",
+            "POST, /auth-service/api/auth/signup/caregiver",
+            "POST, /auth-service/api/auth/signup/login-id/check",
+            "POST, /auth-service/api/auth/signup/nickname/check",
+            "POST, /auth-service/api/auth/signup/email/code",
+            "POST, /auth-service/api/auth/signup/email/verify",
+            "POST, /auth-service/api/auth/signup/email/proof/revoke",
             "GET, /board-service/api/boards",
             "GET, /board-service/api/posts?boardUuid=sample",
             "GET, /board-service/api/posts/1a108240-90c0-43ad-a35f-914873ccfbf1",
@@ -56,8 +62,18 @@ class AccessIdentityGatewayFilterTest {
     @ParameterizedTest(name = "{0} {1}")
     @CsvSource({
             "GET, /auth-service/api/auth/login",
-            "POST, /auth-service/api/auth/signup/caregiver",
-            "POST, /auth-service/api/auth/signup/email/code",
+            "GET, /auth-service/api/auth/signup/caregiver",
+            "GET, /auth-service/api/auth/signup/login-id/check",
+            "GET, /auth-service/api/auth/signup/nickname/check",
+            "GET, /auth-service/api/auth/signup/email/code",
+            "GET, /auth-service/api/auth/signup/email/verify",
+            "GET, /auth-service/api/auth/signup/email/proof/revoke",
+            "POST, /auth-service/api/auth/signup/nickname/check/",
+            "POST, /auth-service/api/auth/signup/nickname/check/private",
+            "POST, /auth-service/api/auth/signup/unknown",
+            "POST, /auth-service/api/auth/refresh",
+            "POST, /auth-service/api/auth/logout",
+            "POST, /member-service/api/auth/signup/nickname/check",
             "POST, /member-service/api/auth/login",
             "GET, /member-service/api/members/me",
             "GET, /member-service/api/posts",
@@ -78,12 +94,22 @@ class AccessIdentityGatewayFilterTest {
         assertThat(AccessIdentityGatewayFilter.requiresAccessToken(request)).isTrue();
     }
 
-    @Test
-    void publicPathDropsClientIdentityHeaders() {
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/auth-service/api/auth/login",
+            "/auth-service/api/auth/sign-up",
+            "/auth-service/api/auth/signup/caregiver",
+            "/auth-service/api/auth/signup/login-id/check",
+            "/auth-service/api/auth/signup/nickname/check",
+            "/auth-service/api/auth/signup/email/code",
+            "/auth-service/api/auth/signup/email/verify",
+            "/auth-service/api/auth/signup/email/proof/revoke"
+    })
+    void publicPathDropsClientIdentityHeaders(String path) {
         AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
         AccessIdentityGatewayFilter filter = filter(tokenId -> Mono.just(false));
         MockServerWebExchange exchange = MockServerWebExchange.from(
-                MockServerHttpRequest.post("/auth-service/api/auth/login")
+                MockServerHttpRequest.post(path)
                         .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged-account")
                         .header(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER, "forged-token")
                         .build());
