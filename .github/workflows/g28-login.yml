@@ -40,12 +40,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: 검증 소스 존재 확인
+      - name: 승인된 검증 소스 관련 보안 이벤트 조회
         if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true && inputs.operation == 'Inspect'
         shell: powershell
         run: |
           [pscustomobject]@{ loginScriptExists = (Test-Path -LiteralPath '.github/scripts/g28-login.ps1');
               selfCheckExists = (Test-Path -LiteralPath '.github/scripts/g28-login.tests.ps1') } | ConvertTo-Json
+          try {
+              $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational';
+                  Id = @(1116,1117); StartTime = (Get-Date).AddHours(-1) } -ErrorAction Stop)
+              $found = $false
+              foreach ($event in $events) {
+                  $xml = [xml]$event.ToXml()
+                  $fields = @{}
+                  foreach ($data in $xml.Event.EventData.Data) { $fields[[string]$data.Name] = [string]$data.'#text' }
+                  if ($fields.Path -like '*g28-login.tests.ps1*' -or $fields.Resources -like '*g28-login.tests.ps1*') {
+                      $found = $true
+                      [pscustomobject]@{ eventId = $event.Id; detectedAt = $event.TimeCreated.ToUniversalTime().ToString('o');
+                          threatName = $fields['Threat Name']; actionName = $fields['Action Name']; sourceAffected = $true } | ConvertTo-Json
+                  }
+              }
+              if (-not $found) { Write-Output 'No matching event for the approved file.' }
+          } catch { Write-Output 'Related security event query unavailable or empty.' }
       - name: 자원 없는 자체검사
         shell: powershell
         run: .\.github\scripts\g28-login.tests.ps1
