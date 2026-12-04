@@ -25,9 +25,9 @@ class AuthenticateRequestServiceTest {
     @Test
     void authTokensWithoutJtiNeverQueryRedis() {
         when(verifier.verify("input")).thenReturn(Mono.just(new AccessIdentity("account", null)));
-        when(issuer.issueInternalToken("account")).thenReturn("internal");
+        when(issuer.issueInternalToken("account", "media-service")).thenReturn("internal");
 
-        StepVerifier.create(service.authenticate("input"))
+        StepVerifier.create(service.authenticate("input", "media-service"))
                 .assertNext(identity -> assertThat(identity.internalToken()).isEqualTo("internal"))
                 .verifyComplete();
 
@@ -38,9 +38,9 @@ class AuthenticateRequestServiceTest {
     void verifiesThenChecksRevocationBeforeIssuingTheInternalToken() {
         when(verifier.verify("input")).thenReturn(Mono.just(new AccessIdentity("account", "jti")));
         when(revokedTokens.isRevoked("jti")).thenReturn(Mono.just(false));
-        when(issuer.issueInternalToken("account")).thenReturn("internal");
+        when(issuer.issueInternalToken("account", "media-service")).thenReturn("internal");
 
-        StepVerifier.create(service.authenticate("input"))
+        StepVerifier.create(service.authenticate("input", "media-service"))
                 .assertNext(identity -> {
                     assertThat(identity.accountId()).isEqualTo("account");
                     assertThat(identity.internalToken()).isEqualTo("internal");
@@ -50,14 +50,15 @@ class AuthenticateRequestServiceTest {
         var order = inOrder(verifier, revokedTokens, issuer);
         order.verify(verifier).verify("input");
         order.verify(revokedTokens).isRevoked("jti");
-        order.verify(issuer).issueInternalToken("account");
+        order.verify(issuer).issueInternalToken("account", "media-service");
     }
 
     @Test
     void invalidTokensNeverReachRevocationOrIssuing() {
         when(verifier.verify("input")).thenReturn(Mono.error(new InvalidAccessTokenException()));
 
-        StepVerifier.create(service.authenticate("input")).expectError(InvalidAccessTokenException.class).verify();
+        StepVerifier.create(service.authenticate("input", "media-service"))
+                .expectError(InvalidAccessTokenException.class).verify();
 
         verifyNoInteractions(revokedTokens, issuer);
     }
@@ -67,7 +68,8 @@ class AuthenticateRequestServiceTest {
         when(verifier.verify("input")).thenReturn(Mono.just(new AccessIdentity("account", "jti")));
         when(revokedTokens.isRevoked("jti")).thenReturn(Mono.just(true));
 
-        StepVerifier.create(service.authenticate("input")).expectError(InvalidAccessTokenException.class).verify();
+        StepVerifier.create(service.authenticate("input", "media-service"))
+                .expectError(InvalidAccessTokenException.class).verify();
 
         verifyNoInteractions(issuer);
     }
@@ -77,7 +79,8 @@ class AuthenticateRequestServiceTest {
         when(verifier.verify("input")).thenReturn(Mono.just(new AccessIdentity("account", "jti")));
         when(revokedTokens.isRevoked("jti")).thenReturn(Mono.error(new IllegalStateException("unavailable")));
 
-        StepVerifier.create(service.authenticate("input")).expectError(IllegalStateException.class).verify();
+        StepVerifier.create(service.authenticate("input", "media-service"))
+                .expectError(IllegalStateException.class).verify();
 
         verifyNoInteractions(issuer);
     }

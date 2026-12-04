@@ -129,6 +129,8 @@ class GatewayApplicationTests {
         var routes = matchingRoutes(exchange).collectList().block();
         assertThat(routes).as("matching routes for %s", externalPath).hasSize(1);
         Route route = routes.get(0);
+        exchange.getAttributes().put(
+                org.springframework.cloud.gateway.support.ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR, route);
         String serviceId = externalPath.split("/")[1];
         assertThat(route.getId()).isEqualTo(serviceId);
         assertThat(route.getUri().toString()).isEqualTo("lb://" + serviceId);
@@ -166,6 +168,8 @@ class GatewayApplicationTests {
                     .parseSignedClaims(request.getHeaders().getFirst(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER))
                     .getPayload();
             assertThat(claims.getSubject()).isEqualTo("account-uuid");
+            assertThat(claims.getIssuer()).isEqualTo("gateway");
+            assertThat(claims.getAudience()).containsExactly(serviceId);
             assertThat(claims.get("accountId", String.class)).isEqualTo("account-uuid");
         } else {
             assertThat(request.getHeaders().getFirst(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER)).isNull();

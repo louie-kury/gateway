@@ -1,5 +1,7 @@
 package com.example.gateway.adapter.in.web;
 
+import static org.springframework.cloud.gateway.support.ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR;
+
 import com.example.gateway.application.port.in.AuthenticateRequestUseCase;
 import com.example.gateway.application.domain.model.InvalidAccessTokenException;
 import com.example.gateway.application.domain.model.AccessTokenVerificationUnavailableException;
@@ -9,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
+import org.springframework.cloud.gateway.route.Route;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -52,7 +55,13 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         if (token == null) {
             return unauthorized(exchange);
         }
-        return authenticateRequest.authenticate(token)
+        Route route = exchange.getAttribute(GATEWAY_ROUTE_ATTR);
+        String targetService = route != null && "lb".equals(route.getUri().getScheme())
+                ? route.getUri().getHost() : null;
+        if (targetService == null || targetService.isBlank()) {
+            return unavailable(exchange);
+        }
+        return authenticateRequest.authenticate(token, targetService)
                 .onErrorResume(InvalidAccessTokenException.class,
                         error -> unauthorized(exchange).then(Mono.empty()))
                 .onErrorResume(AccessTokenVerificationUnavailableException.class,

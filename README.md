@@ -25,6 +25,6 @@ Copy-Item application-local.example.yaml application-local.yaml
 
 내 PC에서 실행한 Swagger UI는 http://localhost:8080/swagger-ui/index.html이다. G28 주소와 Compose 경로는 [개발 배포 환경](docs/workflow.md#환경과-개발-배포), 외부 경로와 공개 조건은 [서버별 라우팅](docs/requirements.md#서버별-라우팅)을 따른다.
 
-JWKS는 보호 요청에서 지연 조회한다. Auth 로그인·JWKS가 비활성 상태여도 Gateway는 기동하며, 필요한 키를 확인하지 못한 보호 요청은 503으로 차단한다. 기존 HMAC Access Token은 거부하므로 전환 후 재로그인이 필요하다. 내부 토큰 계약은 유지한다. Gateway 측 BFF 로그인 인증·IP 전달을 구현했다.
+JWKS는 보호 요청에서 지연 조회한다. Auth 로그인·JWKS가 비활성 상태여도 Gateway는 기동하며, 필요한 키를 확인하지 못한 보호 요청은 503으로 차단한다. 기존 HMAC Access Token은 거부하므로 전환 후 재로그인이 필요하다. 내부 토큰은 기존 사용자 식별 클레임에 발급자·서비스 대상을 추가하며 상세 규격은 [내부 토큰 계약](docs/requirements.md#내부-토큰)을 따른다. Gateway 측 BFF 로그인 인증·IP 전달을 구현했다.
 
 내 PC에서 로그인 경로까지 검사할 때는 `GATEWAY_BFF_INTERNAL_KEY`와 `GATEWAY_BFF_ALLOWED_PEERS`를 안전한 환경 설정으로 주입한다. 실제 비밀값을 명령 기록·문서에 쓰지 않는다. 두 설정이 준비되지 않아도 라우팅·Swagger는 기동하며 로그인만 503으로 차단한다. 허용 피어 형식과 403/503 응답, 배포 전 TLS 확인은 [BFF 운영 정책](docs/requirements.md#bff-인증과-배포-전-확인)을 따른다.

@@ -22,7 +22,7 @@ public class AuthenticateRequestService implements AuthenticateRequestUseCase {
     }
 
     @Override
-    public Mono<ForwardedIdentity> authenticate(String token) {
+    public Mono<ForwardedIdentity> authenticate(String token, String targetService) {
         return verifier.verify(token)
                 .flatMap(identity -> (identity.tokenId() == null
                         ? Mono.just(false) : revokedTokens.isRevoked(identity.tokenId()))
@@ -31,7 +31,8 @@ public class AuthenticateRequestService implements AuthenticateRequestUseCase {
                                 throw new InvalidAccessTokenException();
                             }
                             return new ForwardedIdentity(
-                                    identity.accountId(), issuer.issueInternalToken(identity.accountId()));
+                                    identity.accountId(),
+                                    issuer.issueInternalToken(identity.accountId(), targetService));
                         }));
     }
 }

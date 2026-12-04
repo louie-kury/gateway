@@ -1,6 +1,9 @@
 package com.example.gateway.adapter.in.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.cloud.gateway.support.ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR;
 
 import com.example.gateway.application.domain.model.AccessIdentity;
 import com.example.gateway.application.domain.model.InvalidAccessTokenException;
@@ -11,6 +14,7 @@ import com.example.gateway.application.port.out.RevokedAccessTokenLookup;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -20,6 +24,8 @@ import javax.crypto.SecretKey;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.cloud.gateway.route.Route;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -82,6 +88,7 @@ class AccessIdentityGatewayFilterTest {
                         .header(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER, "forged-token")
                         .build());
 
+        routeTo(exchange, "lb://media-service");
         filter.filter(exchange, next -> {
             forwarded.set(next);
             return Mono.empty();
@@ -100,6 +107,7 @@ class AccessIdentityGatewayFilterTest {
         MockServerWebExchange exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.get("/auth-service/api/auth/me").build());
 
+        routeTo(exchange, "lb://media-service");
         filter.filter(exchange, next -> {
             forwarded.set(next);
             return Mono.empty();
@@ -117,10 +125,12 @@ class AccessIdentityGatewayFilterTest {
         MockServerWebExchange exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.get("/auth-service/api/auth/me")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken(accountId))
+                        .header(HttpHeaders.HOST, "board-service")
                         .header(AccessIdentityGatewayFilter.ACCOUNT_ID_HEADER, "forged-account")
                         .header(AccessIdentityGatewayFilter.INTERNAL_TOKEN_HEADER, "forged-token")
                         .build());
 
+        routeTo(exchange, "lb://media-service");
         filter.filter(exchange, next -> {
             forwarded.set(next);
             return Mono.empty();
@@ -133,6 +143,8 @@ class AccessIdentityGatewayFilterTest {
         Claims claims = Jwts.parser().verifyWith(key(INTERNAL_SECRET)).build()
                 .parseSignedClaims(internalToken).getPayload();
         assertThat(claims.getSubject()).isEqualTo(accountId);
+        assertThat(claims.getIssuer()).isEqualTo("gateway");
+        assertThat(claims.getAudience()).containsExactly("media-service");
         assertThat(claims.get("accountId", String.class)).isEqualTo(accountId);
         assertThat(claims.getId()).isNotBlank();
         assertThat(claims.getIssuedAt()).isNotNull();
@@ -149,6 +161,7 @@ class AccessIdentityGatewayFilterTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid"))
                         .build());
 
+        routeTo(exchange, "lb://media-service");
         filter.filter(exchange, next -> {
             forwarded.set(next);
             return Mono.empty();
@@ -164,6 +177,7 @@ class AccessIdentityGatewayFilterTest {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid")));
 
+        routeTo(exchange, "lb://media-service");
         reactor.test.StepVerifier.create(filter.filter(exchange, next -> {
             throw new AssertionError("A failed lookup must not forward the request");
         })).expectError(IllegalStateException.class).verify();
@@ -177,6 +191,7 @@ class AccessIdentityGatewayFilterTest {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken("account-uuid")));
 
+        routeTo(exchange, "lb://media-service");
         reactor.test.StepVerifier.create(filter.filter(exchange,
                 next -> Mono.error(new InvalidAccessTokenException())))
                 .expectError(InvalidAccessTokenException.class).verify();
@@ -201,29 +216,54 @@ class AccessIdentityGatewayFilterTest {
 
     @Test
     void keyLookupFailureReturns503WithoutForwarding() {
-        var filter = new AccessIdentityGatewayFilter(token -> Mono.error(
+        var filter = new AccessIdentityGatewayFilter((token, targetService) -> Mono.error(
                 new AccessTokenVerificationUnavailableException()));
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer input"));
+        routeTo(exchange, "lb://media-service");
         filter.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
     }
 
     @Test
     void invalidTokenReturns401WithoutForwarding() {
-        var filter = new AccessIdentityGatewayFilter(token -> Mono.error(new InvalidAccessTokenException()));
+        var filter = new AccessIdentityGatewayFilter((token, targetService) ->
+                Mono.error(new InvalidAccessTokenException()));
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer input"));
+        routeTo(exchange, "lb://media-service");
         filter.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
     @Test
     void rejectsDuplicateAuthorizationHeadersBeforeAuthentication() {
-        var filter = new AccessIdentityGatewayFilter(token -> Mono.error(new AssertionError("must not authenticate")));
+        var filter = new AccessIdentityGatewayFilter((token, targetService) ->
+                Mono.error(new AssertionError("must not authenticate")));
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer first", "Bearer second"));
+        routeTo(exchange, "lb://media-service");
         filter.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
+    @ParameterizedTest
+    @ValueSource(strings = {"", "http://media-service", "lb:/missing"})
+    void cannotIssueAnInternalTokenWithoutATrustedServiceRoute(String targetUri) {
+        var filter = new AccessIdentityGatewayFilter((token, targetService) ->
+                Mono.error(new AssertionError("must not authenticate without a trusted target")));
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer input"));
+        if (!targetUri.isEmpty()) {
+            routeTo(exchange, targetUri);
+        }
+        filter.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    private static void routeTo(MockServerWebExchange exchange, String targetUri) {
+        var route = mock(Route.class);
+        when(route.getUri()).thenReturn(URI.create(targetUri));
+        exchange.getAttributes().put(GATEWAY_ROUTE_ATTR, route);
+    }
+
 }

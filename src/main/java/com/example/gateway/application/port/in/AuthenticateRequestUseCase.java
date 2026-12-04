@@ -5,5 +5,6 @@ import reactor.core.publisher.Mono;
 
 public interface AuthenticateRequestUseCase {
 
-    Mono<ForwardedIdentity> authenticate(String token);
+    // targetService는 Gateway가 선택한 라우트의 서비스명이며 외부 요청 헤더를 사용하지 않는다.
+    Mono<ForwardedIdentity> authenticate(String token, String targetService);
 }

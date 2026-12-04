@@ -91,7 +91,9 @@ Auth 기준 문서는 [API](https://github.com/louie-kury/KJH-auth-service/blob/
 
 ### 내부 토큰
 
-`X-Internal-Token`은 Gateway→업무 서비스의 별도 계약이다. 현재 별도 HMAC 키로 sub·accountId·새 jti·iat·exp를 발급하며 TTL 기본값은 60초다. Access JWT 전환과 함께 키·서명·클레임·TTL을 임의로 변경하지 않는다.
+`X-Internal-Token`은 Gateway→업무 서비스의 별도 계약이다. 별도 HMAC 키로 sub·accountId·새 jti·iat·exp를 발급하며 TTL 기본값은 60초다. 2026-12-04 사용자 승인으로 `iss=gateway`와 단일 `aud=대상 서비스명`을 공통 필수 클레임으로 추가한다. 대상은 Gateway가 실제 선택한 `lb://서비스명` 라우트에서 얻으며 외부 Host·신원 헤더나 경로 접두사에서 추측하지 않는다. 보호 요청에서 대상 서비스를 확인할 수 없으면 내부 토큰을 발급하지 않고 503으로 차단한다.
+
+수신 서비스는 서명·만료·`iss=gateway`·자신의 서비스명과 일치하는 aud·sub/accountId와 `X-Account-Id`의 일치를 검증해야 한다. 다른 서비스용 토큰은 거부한다. 이번 변경은 기존 키의 UTF-8 해석·HMAC 서명 선택·TTL을 보존하며, Media의 Base64 키 해석·HS256 고정·60초 이하 수명 요구와의 정합성은 별도로 맞춘다. Auth가 발급하는 RS256 Access Token과 향후 Gateway–Auth 전용 비밀값 계약을 혼용하지 않는다.
 
 업무 서비스의 실제 내부 토큰 검증·사용자 ID 일치 확인·직접 접근 제한과 `Authorization` 소비 코드를 확인한다. 내부 jti를 Auth 토큰 폐기 키로 대체하지 않는다.
 

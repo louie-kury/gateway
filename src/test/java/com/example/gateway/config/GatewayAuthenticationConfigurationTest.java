@@ -56,7 +56,7 @@ class GatewayAuthenticationConfigurationTest {
         var key = Keys.hmacShaKeyFor(
                 properties.getInternalTokenSecret().getBytes(StandardCharsets.UTF_8));
         var claims = Jwts.parser().verifyWith(key).build()
-                .parseSignedClaims(issuer.issueInternalToken("account")).getPayload();
+                .parseSignedClaims(issuer.issueInternalToken("account", "media-service")).getPayload();
 
         assertThat(Duration.between(claims.getIssuedAt().toInstant(), claims.getExpiration().toInstant()))
                 .isEqualTo(Duration.ofSeconds(60));

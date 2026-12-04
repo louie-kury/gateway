@@ -22,9 +22,14 @@ public class HmacInternalTokenIssuer implements IssueInternalTokenPort {
     }
 
     @Override
-    public String issueInternalToken(String accountId) {
+    public String issueInternalToken(String accountId, String targetService) {
+        if (targetService == null || targetService.isBlank()) {
+            throw new IllegalArgumentException("내부 토큰의 대상 서비스가 필요합니다.");
+        }
         Instant now = clock.instant();
         return Jwts.builder()
+                .issuer("gateway")
+                .audience().add(targetService).and()
                 .id(UUID.randomUUID().toString())
                 .subject(accountId)
                 .claim("accountId", accountId)
