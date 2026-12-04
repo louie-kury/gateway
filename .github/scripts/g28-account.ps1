@@ -54,6 +54,11 @@ function Get-AccountContext {
         $_.State.Running -and $_.Config.Image -match '(^|/)(mysql|mariadb)(:|@)' -and
         $uri.Host -in $_.NetworkSettings.Networks.$networkName.Aliases
     })
+    $script:accountDatabaseBoundary = [pscustomobject]@{ host = $uri.DnsSafeHost; port = $uri.Port;
+        localAliasMatches = $database.Count; mysqlImages = @($containers.Config.Image | Where-Object { $_ -match 'mysql|mariadb' });
+        usernameShapeValid = [bool]($values.MYSQL_USERNAME -match '^[A-Za-z0-9_]+$');
+        passwordConfigured = -not [string]::IsNullOrEmpty($values.MYSQL_PASSWORD);
+        passwordLineSafe = [bool]($values.MYSQL_PASSWORD -notmatch '[\r\n]') }
     if ($database.Count -ne 1 -or $uri.Port -notin @(-1, 3306) -or
         $values.MYSQL_USERNAME -notmatch '^[A-Za-z0-9_]+$' -or [string]::IsNullOrEmpty($values.MYSQL_PASSWORD) -or
         $values.MYSQL_PASSWORD -match '[\r\n]') { throw 'G28 Compose의 DB로 확인되지 않아 쓰지 않습니다.' }
@@ -218,8 +223,8 @@ if ($MyInvocation.InvocationName -ne '.') {
     catch {
         [pscustomobject]@{ operation = $Operation; succeeded = $false; httpStatus = $script:accountFailedHttpStatus;
             stage = $script:accountStage; sourceLine = $_.InvocationInfo.ScriptLineNumber;
-            nativeExit = $script:accountNativeExit; mysqlError = $script:accountMysqlError } |
-            ConvertTo-Json
+            nativeExit = $script:accountNativeExit; mysqlError = $script:accountMysqlError;
+            databaseBoundary = $script:accountDatabaseBoundary } | ConvertTo-Json -Depth 4
         Write-Error 'G28 계정 작업이 실패했습니다. 비밀값 보호를 위해 원문은 출력하지 않습니다.'
         exit 1
     }
