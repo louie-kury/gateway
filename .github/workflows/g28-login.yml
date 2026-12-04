@@ -81,6 +81,12 @@ jobs:
               'C:\Users\G28\AppData\Local\Temp\AGENTS.md')) {
               if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Encoding UTF8 }
           }
+      - name: 임시 수신기 컴파일용 JDK 17 준비
+        if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true && inputs.operation == 'Run'
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
       - name: 승인된 인증 검증 작업
         if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true
         shell: powershell
