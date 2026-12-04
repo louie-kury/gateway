@@ -12,7 +12,7 @@ $untrustedName = 'gateway-auth17-untrusted'
 
 function Assert-LoginCheck {
     param($Condition, [string]$Check)
-    if (-not $Condition) { throw "검증 실패: $Check" }
+    if (-not $Condition) { $script:loginFailedCheck = $Check; throw 'Login verification check failed.' }
 }
 
 function Get-LoginEnvironment {
@@ -455,7 +455,7 @@ function Invoke-G28Login {
 if ($MyInvocation.InvocationName -ne '.') {
     try { Invoke-G28Login $Operation | ConvertTo-Json -Depth 4 }
     catch {
-        $check = if ($_.Exception.Message -cmatch '^검증 실패: ([a-z0-9-]+)$') { $Matches[1] } else { 'protected-error' }
+        $check = if ($script:loginFailedCheck -cmatch '^[a-z0-9-]+$') { $script:loginFailedCheck } else { 'protected-error' }
         @{ operation = $Operation; succeeded = $false; check = $check; sourceLine = $_.InvocationInfo.ScriptLineNumber } | ConvertTo-Json
         Write-Error 'G28 로그인 검증이 실패했습니다. 비밀값 보호를 위해 원문은 출력하지 않습니다.'; exit 1
     }
