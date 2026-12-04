@@ -1,20 +1,30 @@
 # skill-up-gateway
 
-통과 순서는 [게이트웨이 동작](../docs/architecture/gateway-flow.md)에 정리했다.
+기존 서비스 라우팅과 Swagger 집계를 제공하고, Auth JWT 검증 및 사용자 ID 전달을 연동하는 Gateway다. 라우팅·인증의 현재 상태와 목표는 [요구사항](docs/requirements.md)을 따른다.
 
-Swagger UI는 t3large Compose에서 `http://localhost:8080/swagger-ui/index.html`로 연다. Eureka에 등록된 서비스의 문서는 Gateway에서 `GET /{서비스명}/api/docs`, 서비스에서 `GET /api/docs`로 조회한다. 예를 들어 `GET /board-service/api/docs`는 게시판 명세를 반환하고, Swagger UI에서 실행하는 요청에는 `/board-service` 접두사가 붙는다. 문서 조회와 `/swagger-ui/**`, `/actuator/health`는 로그인 없이 열린다.
+## 문서
 
-업무 API의 외부 경로는 `/{서비스명}/api/...`이며 로컬 Gateway 주소는 `http://localhost:8080`이다. 예를 들어 `GET /board-service/api/boards`는 `lb://board-service`의 `GET /api/boards`로 전달한다. 모든 업무 서비스에서 첫 번째 서비스명만 제거한다. 인증 요청 `POST /auth-service/api/auth/login`은 컨트롤러의 `POST /api/auth/login`으로 전달한다. Eureka 관리 화면은 `http://localhost:8761`이다.
+| 문서 | 담당 내용 |
+| --- | --- |
+| [작업 지침](AGENTS.md) | 승인·보안·문서 사용 규칙 |
+| [요구사항](docs/requirements.md) | 서버별 라우트·인증 계약·운영 정책·완료 기준 |
+| [아키텍처](docs/architecture.md) | 핵사고날 패키지·책임·의존 방향 |
+| [코드 컨벤션](docs/conventions.md) | Java·Swagger 작성 규칙 |
+| [개발 워크플로](docs/workflow.md) | 구현·검증·보고·개발 배포 환경 |
+| [Git 규칙](docs/git.md) | 이슈·브랜치·커밋·PR·리뷰 |
 
-토큰 없이 허용하는 요청은 `POST /auth-service/api/auth/sign-up`, `POST /auth-service/api/auth/login`, `GET /board-service/api/boards`, `GET /board-service/api/posts`, `GET /board-service/api/posts/{postId}`다. 다른 업무 요청은 액세스 토큰을 검증한다.
+## 내 PC 실행
 
-게이트웨이는 서명, 만료, `type=access`, Redis 키 `auth:revoked:{jti}`를 확인한다. 폐기된 토큰은 거절한다. 클라이언트가 보낸 `X-Account-Id`와 `X-Internal-Token`은 버리고, 토큰의 `sub`(account uuid)로 다시 넣는다. `X-Internal-Token`은 액세스 토큰 비밀과 다른 HS256 비밀로 서명하며 claim은 `accountId`, `jti`, `iat`, `exp`(약 60초)다. 다운스트림은 이 서명이 맞을 때만 `X-Account-Id`를 신뢰한다. 평문 헤더만으로 회원을 조회하지 않게 하려는 것이다. 직접 호출로 식별 키를 바꿀 수 없기 때문이다.
-
-비밀키는 `application-local.yaml`에 둔다. 저장소에는 `application-local.example.yaml`만 있고, 그 값은 로컬 개발 전용(dev-only)이다.
+내 PC(G24)의 PowerShell에서 실행한다. Java toolchain과 의존성은 `build.gradle`, Gradle 실행 환경은 Wrapper를 확인한다. 예시 설정은 Auth 개발 계약의 RS256/JWKS 검증용이다. 내 PC에서는 실제 접근 가능한 Auth 내부 JWKS 주소를 `GATEWAY_AUTH_JWKS_URI`로 지정한다. `issuer`와 `audience`는 토큰 발급 설정과 일치해야 한다.
 
 ```powershell
-copy application-local.example.yaml application-local.yaml
+Set-Location -LiteralPath 'C:\Users\G24\Desktop\dev\gateway'
+Copy-Item application-local.example.yaml application-local.yaml
 .\gradlew.bat bootRun
 ```
 
-서비스별 경로는 application.yaml의 routes에 명시한다. 도메인 서비스가 해당 ID로 Eureka에 등록되면 Gateway가 인스턴스를 찾는다. Swagger UI의 요청도 같은 서비스 접두사를 사용한다. 서비스 간 직접 호출은 각 서비스의 내부 경로를 사용한다.
+내 PC에서 실행한 Swagger UI는 http://localhost:8080/swagger-ui/index.html이다. G28 주소와 Compose 경로는 [개발 배포 환경](docs/workflow.md#환경과-개발-배포), 외부 경로와 공개 조건은 [서버별 라우팅](docs/requirements.md#서버별-라우팅)을 따른다.
+
+JWKS는 보호 요청에서 지연 조회한다. Auth 로그인·JWKS가 비활성 상태여도 Gateway는 기동하며, 필요한 키를 확인하지 못한 보호 요청은 503으로 차단한다. 기존 HMAC Access Token은 거부하므로 전환 후 재로그인이 필요하다. 내부 토큰은 기존 사용자 식별 클레임에 발급자·서비스 대상을 추가하며 상세 규격은 [내부 토큰 계약](docs/requirements.md#내부-토큰)을 따른다. Gateway 측 BFF 로그인 인증·IP 전달을 구현했다.
+
+내 PC에서 로그인 경로까지 검사할 때는 `GATEWAY_BFF_INTERNAL_KEY`와 `GATEWAY_BFF_ALLOWED_PEERS`를 안전한 환경 설정으로 주입한다. 실제 비밀값을 명령 기록·문서에 쓰지 않는다. 두 설정이 준비되지 않아도 라우팅·Swagger는 기동하며 로그인만 503으로 차단한다. 허용 피어 형식과 403/503 응답, 배포 전 TLS 확인은 [BFF 운영 정책](docs/requirements.md#bff-인증과-배포-전-확인)을 따른다.

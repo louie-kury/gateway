@@ -1,0 +1,32 @@
+package com.example.gateway.config;
+
+import com.example.gateway.adapter.in.web.BffLoginGatewayFilter;
+import java.nio.charset.StandardCharsets;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(GatewayBffProperties.class)
+public class GatewayBffConfiguration {
+
+    @Bean
+    BffLoginGatewayFilter bffLoginGatewayFilter(GatewayBffProperties properties, GatewayAuthProperties auth,
+            @Value("${server.forward-headers-strategy:none}") String forwardHeadersStrategy) {
+        if (!"none".equalsIgnoreCase(forwardHeadersStrategy)) {
+            throw new IllegalStateException("BFF 피어 검증에는 server.forward-headers-strategy=none이 필요합니다.");
+        }
+        String key = properties.getInternalKey();
+        if (key != null && !key.isBlank()) {
+            if (key.getBytes(StandardCharsets.UTF_8).length < 32
+                    || key.chars().anyMatch(character -> character <= 32 || character >= 127 || character == ',')) {
+                throw new IllegalStateException("BFF 전용 비밀값은 공백·쉼표 없는 ASCII 32바이트 이상이어야 합니다.");
+            }
+            if (key.equals(auth.getInternalTokenSecret())) {
+                throw new IllegalStateException("BFF 전용 비밀값과 업무 서비스 내부 토큰 키는 달라야 합니다.");
+            }
+        }
+        return new BffLoginGatewayFilter(key, properties.getAllowedPeers());
+    }
+}
