@@ -46,6 +46,8 @@ jobs:
         run: |
           [pscustomobject]@{ loginScriptExists = (Test-Path -LiteralPath '.github/scripts/g28-login.ps1');
               selfCheckExists = (Test-Path -LiteralPath '.github/scripts/g28-login.tests.ps1') } | ConvertTo-Json
+          git ls-files --error-unmatch -- .github/scripts/g28-login.tests.ps1
+          git cat-file -s "${env:GITHUB_SHA}:.github/scripts/g28-login.tests.ps1"
           try {
               $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational';
                   Id = @(1116,1117); StartTime = (Get-Date).AddHours(-1) } -ErrorAction Stop)
@@ -61,7 +63,11 @@ jobs:
                   }
               }
               if (-not $found) { Write-Output 'No matching event for the approved file.' }
-          } catch { Write-Output 'Related security event query unavailable or empty.' }
+          } catch {
+              $queryStatus = if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { 'no-matching-events' }
+                  elseif ($_.Exception -is [UnauthorizedAccessException]) { 'access-denied' } else { 'query-unavailable' }
+              [pscustomobject]@{ securityQueryStatus = $queryStatus } | ConvertTo-Json
+          }
       - name: 자원 없는 자체검사
         shell: powershell
         run: .\.github\scripts\g28-login.tests.ps1
