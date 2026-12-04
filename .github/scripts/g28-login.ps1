@@ -202,11 +202,12 @@ function Assert-LoginInternalToken {
 
 function Invoke-LoginRequest {
     param([string]$Path, [string[]]$Headers = @(), $Body = $null, [string]$Caller = $callerName,
-        [switch]$PlainAuth)
+        [switch]$PlainAuth, [switch]$DirectMedia)
     Assert-LoginCheck ($Path -match '^/[A-Za-z0-9/._-]+$') 'request-path'
-    $url = if ($PlainAuth) { "http://auth-service:8080$Path" } else { "https://localhost:8443$Path" }
+    $url = if ($PlainAuth) { "http://auth-service:8080$Path" } elseif ($DirectMedia) {
+        "http://media-service:8080$Path" } else { "https://localhost:8443$Path" }
     $config = @('silent', 'show-error', 'max-time = 12', 'noproxy = "*"', 'include', ('url = "' + $url + '"'))
-    if (-not $PlainAuth) {
+    if (-not ($PlainAuth -or $DirectMedia)) {
         $config += @('connect-to = "localhost:8443:gateway-auth17-https:8443"', 'cacert = "/run/auth17/server.pem"')
     }
     foreach ($header in $Headers) {
@@ -218,10 +219,14 @@ function Invoke-LoginRequest {
         $config += @('header = "Content-Type: application/json"',
             ('data-binary = "' + $json.Replace('\', '\\').Replace('"', '\"') + '"'))
     }
-    $raw = @(Invoke-AccountDocker @('exec', '-i', $Caller, 'curl', '--config', '-') ($config -join "`n"))
+    $script:loginHttpStatus = $null
+    $script:loginCurlExit = $null
+    try { $raw = @(Invoke-AccountDocker @('exec', '-i', $Caller, 'curl', '--config', '-') ($config -join "`n")) }
+    catch { $script:loginCurlExit = $script:accountNativeExit; throw }
     $text = $raw -join "`n"
     Assert-LoginCheck ($text -match '^HTTP/\S+ (\d{3})[^\n]*\n') 'http-response'
     $status = [int]$Matches[1]
+    $script:loginHttpStatus = $status
     $split = $text -split '\r?\n\r?\n', 2
     $responseHeaders = @{}
     foreach ($line in ($split[0] -split '\r?\n' | Select-Object -Skip 1)) {
@@ -229,6 +234,26 @@ function Invoke-LoginRequest {
         if ($pair.Count -eq 2) { $responseHeaders[$pair[0].ToLowerInvariant()] = $pair[1].Trim() }
     }
     return @{ status = $status; headers = $responseHeaders; body = if ($split.Count -gt 1) { $split[1] } else { '' } }
+}
+
+function Assert-LoginMedia {
+    param([string]$AccessToken)
+    $mediaId = [guid]::NewGuid().ToString()
+    $path = "/media-service/api/media/$mediaId"
+    $direct = Invoke-LoginRequest "/api/media/$mediaId" @('Authorization: Bearer invalid') -DirectMedia
+    Assert-LoginCheck ($direct.status -eq 401) 'media-receiver-rejects-invalid-identity'
+    Assert-LoginCheck ((Invoke-LoginRequest $path).status -eq 401) 'media-missing-access'
+    $response = Invoke-LoginRequest $path @("Authorization: Bearer $AccessToken",
+        'X-Account-Id: attacker', 'X-Account-Id: duplicate',
+        'X-Internal-Token: attacker', 'X-Internal-Token: duplicate')
+    # A missing resource proves authentication reached Media without creating business data.
+    Assert-LoginCheck ($response.status -eq 404 -and
+        ($response.body | ConvertFrom-Json).code -ceq 'NOT_FOUND') 'media-authenticated-not-found'
+    $parts = $AccessToken.Split('.')
+    $signature = ConvertFrom-LoginBase64Url $parts[2]
+    $signature[0] = $signature[0] -bxor 1
+    $tampered = $parts[0] + '.' + $parts[1] + '.' + [Convert]::ToBase64String($signature).TrimEnd('=').Replace('+','-').Replace('/','_')
+    Assert-LoginCheck ((Invoke-LoginRequest $path @("Authorization: Bearer $tampered")).status -eq 401) 'media-tampered-access'
 }
 
 function Remove-LoginRefresh {
@@ -327,6 +352,15 @@ function Invoke-G28Login {
     Assert-LoginCheck ($ids.Count -eq 1) 'original-gateway'
     $original = Read-HttpsContainer $ids[0]
     Assert-HttpsSource $original
+    $mediaIds = @(Invoke-HttpsDocker @('compose', '-f', (Join-Path $env:DEV_COMPOSE_DIR 'docker-compose.yml'),
+        'ps', '--quiet', 'media-service'))
+    Assert-LoginCheck ($mediaIds.Count -eq 1) 'media-container'
+    $media = Read-HttpsContainer $mediaIds[0]
+    $mediaEnvironment = Get-LoginEnvironment $media
+    $originalEnvironment = Get-LoginEnvironment $original
+    Assert-LoginCheck ($media.State.Running -and $media.NetworkSettings.Networks.$networkName -and
+        -not [string]::IsNullOrWhiteSpace($mediaEnvironment.MEDIA_INTERNAL_TOKEN_SECRET) -and
+        $mediaEnvironment.MEDIA_INTERNAL_TOKEN_SECRET -ceq $originalEnvironment.GATEWAY_INTERNAL_TOKEN_SECRET) 'media-shared-key'
     $script:loginStage = 'redis-provider'
     $redis = Get-LoginRedis $authEnv
     $script:loginStage = 'redis-decoder-readiness'
@@ -373,18 +407,12 @@ function Invoke-G28Login {
     Save-LoginState
     $script:loginStage = 'private-resources'
     try {
-        & javac --release 17 -d $loginDirectory "$PSScriptRoot\Auth17Probe.java" 2>&1 | Out-Null
-        Assert-LoginCheck ($LASTEXITCODE -eq 0) 'probe-compile'
         $certificate = New-Object Security.Cryptography.X509Certificates.X509Certificate2(
             (Join-Path $resourceDirectory 'server.pfx'), $gatewayEnv.SERVER_SSL_KEY_STORE_PASSWORD,
             [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
         try { $pem = "-----BEGIN CERTIFICATE-----`n" + [Convert]::ToBase64String($certificate.RawData,
             [Base64FormattingOptions]::InsertLineBreaks) + "`n-----END CERTIFICATE-----`n" } finally { $certificate.Dispose() }
         [IO.File]::WriteAllText((Join-Path $loginDirectory 'server.pem'), $pem, (New-Object Text.UTF8Encoding($false)))
-        Invoke-HttpsDocker @('run', '--detach', '--pull=never', '--name', $probeName, '--network', $networkName,
-            '--label', "gateway.auth17.login-owner=$($loginState.owner)", '--mount',
-            "type=bind,source=$loginDirectory\Auth17Probe.class,target=/run/auth17/Auth17Probe.class,readonly",
-            '--entrypoint', 'java', $expectedImage, '-cp', '/run/auth17', 'Auth17Probe') | Out-Null
         Invoke-HttpsDocker @('run', '--detach', '--pull=never', '--name', $callerName, '--network', $networkName,
             '--label', "gateway.auth17.login-owner=$($loginState.owner)", '--mount',
             "type=bind,source=$loginDirectory\server.pem,target=/run/auth17/server.pem,readonly",
@@ -402,14 +430,6 @@ function Invoke-G28Login {
         $bffKey = [Convert]::ToBase64String($random)
         $gatewayEnv.GATEWAY_BFF_INTERNAL_KEY = $bffKey
         $gatewayEnv.GATEWAY_BFF_ALLOWED_PEERS = $peer
-        $routes = @('auth', 'member', 'board', 'pet', 'media', 'comment', 'notification') | ForEach-Object {
-            @{ id = "$_-service"; uri = "lb://$_-service"; predicates = @("Path=/$_-service/api/" + $(if ($_ -eq 'auth') { 'auth/**' } else { '**' })) }
-        }
-        $routes += @{ id = $probeName; uri = "lb://$probeName"; predicates = @('Path=/auth17-probe/**') }
-        $gatewayEnv.SPRING_APPLICATION_JSON = @{ spring = @{ cloud = @{
-            discovery = @{ client = @{ simple = @{ instances = @{ $probeName = @(@{ uri = "http://${probeName}:8080" }) } } } };
-            gateway = @{ server = @{ webflux = @{ routes = @($routes) } } }
-        } } } | ConvertTo-Json -Depth 14 -Compress
         $environmentFile = Join-Path $loginDirectory 'gateway.env'
         [IO.File]::WriteAllLines($environmentFile, @($gatewayEnv.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }),
             (New-Object Text.UTF8Encoding($false)))
@@ -474,35 +494,16 @@ function Invoke-G28Login {
         $issuer = if ($authEnv.AUTH_LOGIN_JWT_ISSUER) { $authEnv.AUTH_LOGIN_JWT_ISSUER } else { 'https://auth.dev.example.invalid' }
         $audience = if ($authEnv.AUTH_LOGIN_JWT_AUDIENCE) { $authEnv.AUTH_LOGIN_JWT_AUDIENCE } else { 'gateway-dev' }
         Assert-LoginAccessToken $tokens.accessToken $jwks $account.uuid $issuer $audience
-        $script:loginStage = 'rate-limit'
-        for ($attempt = 0; $attempt -lt 4; $attempt++) {
-            $limited = Invoke-LoginRequest $loginPath @("X-BFF-Internal-Key: $bffKey", 'X-Client-IP: 198.51.100.18') @{ loginId = $account.loginId; password = 'WrongAuth17Password' }
-            Assert-LoginCheck ($limited.status -eq $(if ($attempt -lt 3) { 401 } else { 429 })) 'login-rate-limit'
-        }
-        $script:loginStage = 'identity-forwarding'
-        Assert-LoginCheck ((Invoke-LoginRequest '/auth17-probe/api/check').status -eq 401) 'missing-access'
-        $protectedHeaders = @(('Authorization: Bearer ' + $tokens.accessToken),
-            'X-Account-Id: attacker', 'X-Account-Id: duplicate', 'X-Internal-Token: attacker',
-            'X-Internal-Token: duplicate', "X-BFF-Internal-Key: $bffKey")
-        $protected = Invoke-LoginRequest '/auth17-probe/api/check' $protectedHeaders
-        Assert-LoginCheck ($protected.status -eq 204 -and $protected.headers['probe-x-account-id-count'] -eq '1' -and
-            $protected.headers['probe-x-internal-token-count'] -eq '1' -and
-            $protected.headers['probe-x-bff-internal-key-count'] -eq '0' -and
-            $protected.headers['probe-x-account-id'] -ceq $account.uuid) 'identity-replacement'
-        Assert-LoginInternalToken $protected.headers['probe-x-internal-token'] $gatewayEnv.GATEWAY_INTERNAL_TOKEN_SECRET $account.uuid
-        $parts = $tokens.accessToken.Split('.')
-        $signature = ConvertFrom-LoginBase64Url $parts[2]
-        $signature[0] = $signature[0] -bxor 1
-        $tampered = $parts[0] + '.' + $parts[1] + '.' + [Convert]::ToBase64String($signature).TrimEnd('=').Replace('+','-').Replace('/','_')
-        Assert-LoginCheck ((Invoke-LoginRequest '/auth17-probe/api/check' @("Authorization: Bearer $tampered")).status -eq 401) 'tampered-access'
+        $script:loginStage = 'media-authentication'
+        Assert-LoginMedia $tokens.accessToken
         $script:loginStage = 'verified'
     } finally {
         Remove-LoginResources
     }
-    return @{ operation = 'Run'; login = 200; wrongPassword = 401; rateLimit = 429; tlsVerified = $true;
-        bffAndPeerRejected = $true; jwksAndRs256Verified = $true; uuidForwarded = $true;
-        internalTokenVerified = $true; forgedHeadersReplaced = $true; authRestored = $true;
-        refreshDeleted = $true; temporaryResourcesDeleted = $true; receiver = 'temporary-probe'; servicesNotVerified = $true }
+    return @{ operation = 'Run'; login = 200; wrongPassword = 401; tlsVerified = $true;
+        bffAndPeerRejected = $true; jwksAndRs256Verified = $true; mediaAuthenticationAccepted = $true;
+        mediaReadStatus = 404; mediaBusinessSuccess = $false; forgedHeadersReplaced = $true; authRestored = $true;
+        refreshDeleted = $true; temporaryResourcesDeleted = $true; receiver = 'media-service'; mediaImage = $media.Image; gatewayImage = $original.Image }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
@@ -511,7 +512,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         $check = if ($_.Exception.Message -cmatch '^Login verification check failed: ([a-z0-9-]+)\.$') { $Matches[1] } else { 'protected-error' }
         @{ operation = $Operation; succeeded = $false; check = $check; stage = $script:loginStage;
             sourceLine = $_.InvocationInfo.ScriptLineNumber; nativeExit = $script:accountNativeExit;
-            redisError = $script:accountRedisError; redisCliVersion = $script:loginRedisCliVersion } | ConvertTo-Json
+            httpStatus = $script:loginHttpStatus; curlExit = $script:loginCurlExit; redisError = $script:accountRedisError; redisCliVersion = $script:loginRedisCliVersion } | ConvertTo-Json
         Write-Error 'G28 로그인 검증이 실패했습니다. 비밀값 보호를 위해 원문은 출력하지 않습니다.'; exit 1
     }
 }

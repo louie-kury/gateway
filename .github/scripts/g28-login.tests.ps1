@@ -145,4 +145,50 @@ try {
     $authContainer.Image = 'sha256:changed'
     Assert-LoginRejected { Set-LoginAuth $false }
 } finally { $env:DEV_COMPOSE_DIR = $previousCompose }
-Write-Output 'PASS: RS256/JWKS, HMAC UTF-8 key boundaries, claims, stdin-only secrets, TLS, exact peer and Auth restore (no resources created)'
+$requestFunction = ${function:Invoke-LoginRequest}
+function Invoke-AccountDocker {
+    param($Arguments, $InputText)
+    $script:curlConfig = $InputText
+    if ($script:failCurl) { $script:accountNativeExit = 60; throw 'TEST ONLY: certificate rejected' }
+    return "HTTP/1.1 200 OK`r`nContent-Type: application/json`r`n`r`n{}"
+}
+Invoke-LoginRequest '/actuator/health' | Out-Null
+Assert-LoginCheck ($curlConfig -match 'https://localhost:8443' -and
+    $curlConfig -match 'connect-to =' -and $curlConfig -match 'cacert =' -and
+    $curlConfig -notmatch 'insecure') 'request-keeps-tls-verification'
+Invoke-LoginRequest '/api/media/test' @('Authorization: Bearer invalid') -DirectMedia | Out-Null
+Assert-LoginCheck ($curlConfig -match 'http://media-service:8080' -and
+    $curlConfig -notmatch 'connect-to =|cacert =') 'direct-media-control'
+Assert-LoginRejected { Invoke-LoginRequest '/actuator/health' @("X-Test: invalid`r`nInjected: value") }
+$script:failCurl = $true
+Assert-LoginRejected { Invoke-LoginRequest '/actuator/health' }
+Assert-LoginCheck ($script:loginCurlExit -eq 60 -and $null -eq $script:loginHttpStatus) 'retain-curl-failure'
+
+function Invoke-LoginRequest {
+    param($Path, $Headers, $Body, $Caller, [switch]$PlainAuth, [switch]$DirectMedia)
+    $script:mediaCalls++
+    if ($DirectMedia) { return @{ status = $script:directMediaStatus } }
+    if (-not $Headers) { return @{ status = 401 } }
+    if ($Headers[0] -ceq 'Authorization: Bearer e30.e30.AA') {
+        Assert-LoginCheck ($Headers.Count -eq 5) 'forged-headers-tested'
+        return @{ status = $script:mediaStatus; body = $script:mediaBody }
+    }
+    return @{ status = 401 }
+}
+try {
+    $script:directMediaStatus = 401
+    $script:mediaStatus = 404
+    $script:mediaBody = '{"code":"NOT_FOUND"}'
+    $script:mediaCalls = 0
+    Assert-LoginMedia 'e30.e30.AA'
+    Assert-LoginCheck ($mediaCalls -eq 4) 'four-media-requests-only'
+    $script:mediaBody = '{"code":"UNAUTHORIZED"}'
+    Assert-LoginRejected { Assert-LoginMedia 'e30.e30.AA' }
+    $script:mediaBody = '{"code":"NOT_FOUND"}'
+    $script:mediaStatus = 401
+    Assert-LoginRejected { Assert-LoginMedia 'e30.e30.AA' }
+    $script:mediaStatus = 404
+    $script:directMediaStatus = 404
+    Assert-LoginRejected { Assert-LoginMedia 'e30.e30.AA' }
+} finally { ${function:Invoke-LoginRequest} = $requestFunction }
+Write-Output 'PASS: token contracts, Auth restore, TLS error diagnostics and actual Media authentication response checks (no resources created)'
