@@ -8,10 +8,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
 
 import java.util.Locale;
 
@@ -24,7 +21,7 @@ public class ServiceApiDocsProxyController {
 
 	private final WebClient webClient;
 	private final ServiceApiDocsCatalog catalog;
-	private final JsonMapper jsonMapper = JsonMapper.builder().build();
+	private final GatewayOpenApiRewriter openApiRewriter = new GatewayOpenApiRewriter(JsonMapper.builder().build());
 
 	ServiceApiDocsProxyController(@LoadBalanced WebClient.Builder loadBalancedWebClientBuilder, ServiceApiDocsCatalog catalog) {
 		this.webClient = loadBalancedWebClientBuilder.build();
@@ -46,19 +43,6 @@ public class ServiceApiDocsProxyController {
 	}
 
 	private String withGatewayServer(String body, String serviceId) {
-		try {
-			JsonNode root = jsonMapper.readTree(body);
-			if (root instanceof ObjectNode object) {
-				ArrayNode servers = jsonMapper.createArrayNode();
-				ObjectNode server = jsonMapper.createObjectNode();
-				server.put("url", "/" + serviceId);
-				servers.add(server);
-				object.set("servers", servers);
-				return jsonMapper.writeValueAsString(object);
-			}
-		} catch (RuntimeException ignored) {
-			return body;
-		}
-		return body;
+		return openApiRewriter.rewrite(body, "/" + serviceId);
 	}
 }
