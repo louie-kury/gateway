@@ -9,6 +9,7 @@ $loginStateFile = Join-Path $loginDirectory 'state.json'
 $callerName = 'gateway-auth17-caller'
 $probeName = 'gateway-auth17-probe'
 $untrustedName = 'gateway-auth17-untrusted'
+$redisPasswordRead = 'IFS= read -r AUTH17_REDIS64 || exit 91; if [ -n "$AUTH17_REDIS64" ]; then REDISCLI_AUTH=$(printf %s "$AUTH17_REDIS64" | base64 --decode --ignore-garbage) || exit 92; export REDISCLI_AUTH; else unset REDISCLI_AUTH; fi; command -v redis-cli >/dev/null 2>&1 || exit 93; exec redis-cli --no-auth-warning "$@"'
 
 function Assert-LoginCheck {
     param($Condition, [string]$Check)
@@ -81,9 +82,7 @@ function Invoke-LoginRedis {
         $AuthEnvironment.SPRING_DATA_REDIS_PASSWORD } else { $AuthEnvironment.REDIS_PASSWORD }
     $username = if ($AuthEnvironment.SPRING_DATA_REDIS_USERNAME) { $AuthEnvironment.SPRING_DATA_REDIS_USERNAME } else { $AuthEnvironment.REDIS_USERNAME }
     Assert-LoginCheck ($password -notmatch '[\r\n]' -and (-not $username -or $username -cmatch '^[A-Za-z0-9_-]+$')) 'redis-credential-shape'
-    # Single shell quotes preserve the character class across Windows native argument parsing.
-    $read = 'IFS= read -r AUTH17_REDIS64 || exit 91; if [ -n "$AUTH17_REDIS64" ]; then REDISCLI_AUTH=$(printf %s "$AUTH17_REDIS64" | tr -d ''[:space:]'' | base64 -d) || exit 92; export REDISCLI_AUTH; else unset REDISCLI_AUTH; fi; command -v redis-cli >/dev/null 2>&1 || exit 93; exec redis-cli --no-auth-warning "$@"'
-    $cliArguments = @('exec', '-i', $Id, 'sh', '-c', $read, 'sh')
+    $cliArguments = @('exec', '-i', $Id, 'sh', '-c', $redisPasswordRead, 'sh')
     if ($username) { $cliArguments += @('--user', $username) }
     $inputText = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$password)) + "`n"
     return Invoke-AccountDocker ($cliArguments + $Arguments) $inputText
@@ -330,9 +329,12 @@ function Invoke-G28Login {
     Assert-HttpsSource $original
     $script:loginStage = 'redis-provider'
     $redis = Get-LoginRedis $authEnv
-    $script:loginStage = 'redis-ping'
+    $script:loginStage = 'redis-decoder-readiness'
     $version = (Invoke-HttpsDocker @('exec', $redis.Id, 'redis-cli', '--version')) -join ' '
     $script:loginRedisCliVersion = if ($version -match '^redis-cli [0-9]+\.[0-9]+\.[0-9]+') { $Matches[0] } else { 'unknown' }
+    $decoded = @(Invoke-AccountDocker @('exec', '-i', $redis.Id, 'base64', '--decode', '--ignore-garbage') 'RzI4')
+    Assert-LoginCheck ($decoded.Count -eq 1 -and $decoded[0] -ceq 'G28') 'redis-decoder-ready'
+    $script:loginStage = 'redis-ping'
     $ping = @(Invoke-LoginRedis $redis.Id $authEnv @('PING'))
     Assert-LoginCheck ($ping.Count -eq 1 -and $ping[0] -eq 'PONG') 'redis-cleanup-ready'
     $script:loginStage = 'compose-read'

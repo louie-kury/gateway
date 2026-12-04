@@ -21,6 +21,9 @@ if ($DockerTransport) {
                 if ($ready) { break }; Start-Sleep -Milliseconds 100
             }
             Assert-LoginCheck $ready 'real-redis-transport'
+            $withTransportPrefix = [char]0xFEFF + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($password)) + "`r`n"
+            $ping = @(Invoke-AccountDocker @('exec', '-i', $transportId, 'sh', '-c', $redisPasswordRead, 'sh', 'PING') $withTransportPrefix)
+            Assert-LoginCheck ($ping.Count -eq 1 -and $ping[0] -ceq 'PONG') 'real-redis-transport-prefix'
         } finally { & docker rm --force $transportId | Out-Null }
     }
     Write-Output 'PASS: real Redis transport preserves base64 r/n, whitespace, UTF-8 and trailing spaces (fake passwords, network disabled, automatic cleanup)'
