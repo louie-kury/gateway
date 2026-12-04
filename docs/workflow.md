@@ -90,7 +90,7 @@ gh workflow run 440450912 --repo louie-kury/gateway --ref feat/17-auth-jwks-vali
 
 ## G28 테스트 계정
 
-`g28-account.ps1`은 승인된 #17 격리 계정을 공식 Auth 가입 API로 생성한다. Auth 소스·설정·로그인 활성화와 EC2·Media는 변경하지 않는다. Auth의 DB 주소가 같은 G28 Compose 네트워크의 MySQL 컨테이너 별칭이거나, G28 자체 IP 192.168.10.137:3306의 실제 mysqld 프로세스와 같은 설치의 mysql.exe로 확인돼야 한다. SSH 등의 포트 전달·외부 DB는 거부한다. Windows MySQL은 설치된 클라이언트를 새 창 없이 실행하고 자격증명은 자식 프로세스 환경에만 전달한다. 배포의 SPRING_DATASOURCE_* 우선순위를 보존한다. 각 작업 전 `WHERE 1=0`인 세 테이블의 삭제문을 트랜잭션에서 실행 후 롤백해 실제 행을 바꾸지 않고 정리 권한을 확인한다.
+`g28-account.ps1`은 승인된 #17 격리 계정을 공식 Auth 가입 API로 생성한다. Auth 소스·설정·로그인 활성화와 EC2·Media는 변경하지 않는다. Auth의 DB 주소는 같은 Compose 네트워크의 MySQL 별칭, 또는 G28 자체 IP 192.168.10.137:3306에 게시된 실제 MySQL 컨테이너/Windows mysqld로 확인돼야 한다. 다른 Compose의 DB 컨테이너도 이미지·실제 게시 포트로 대조하며 설정은 바꾸지 않는다. SSH 등의 포트 전달·외부 DB는 거부한다. 설치된 클라이언트만 사용하고 기본 로그인 파일·불필요한 환경을 읽지 않으며, 자격증명은 표준입력 또는 자식 프로세스 전용 환경에 전달한다. 배포의 SPRING_DATASOURCE_* 우선순위를 보존한다. 각 작업 전 `WHERE 1=0`인 세 테이블의 삭제문을 트랜잭션에서 실행 후 롤백해 실제 행을 바꾸지 않고 정리 권한을 확인한다.
 
 - `Inspect`는 로컬 DB 접속·정리 권한과 메일 설정 존재 여부를 확인한다. 주소·DB 자격증명은 출력하지 않는다.
 - `SendCode`는 `GATEWAY17_SIGNUP_EMAIL` 임시 GitHub Secret으로 전달받은 주소에 공식 가입 인증메일을 보낸다. 주소가 이미 등록돼 있거나 발송 제한에 걸리면 중단하며, 기존 계정을 덮어쓰지 않는다. 인증번호는 5분 유효하다.

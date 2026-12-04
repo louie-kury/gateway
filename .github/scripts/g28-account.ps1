@@ -54,29 +54,44 @@ function Get-AccountContext {
         $_.State.Running -and $_.Config.Image -match '(^|/)(mysql|mariadb)(:|@)' -and
         $uri.Host -in $_.NetworkSettings.Networks.$networkName.Aliases
     })
-    $script:accountDatabaseBoundary = [pscustomobject]@{ host = $uri.DnsSafeHost; port = $uri.Port;
+    $script:accountDatabaseBoundary = [ordered]@{ host = $uri.DnsSafeHost; port = $uri.Port;
         localAliasMatches = $database.Count; mysqlImages = @($containers.Config.Image | Where-Object { $_ -match 'mysql|mariadb' });
         usernameShapeValid = [bool]($values.MYSQL_USERNAME -match '^[A-Za-z0-9_]+$');
         passwordConfigured = -not [string]::IsNullOrEmpty($values.MYSQL_PASSWORD);
         passwordLineSafe = [bool]($values.MYSQL_PASSWORD -notmatch '[\r\n]') }
-    if ($database.Count -eq 0) { $database = @(Get-NativeAccountDatabase $uri) }
+    if ($database.Count -eq 0) { $database = @(Get-HostAccountDatabase $uri) }
     if ($database.Count -ne 1 -or $uri.Port -notin @(-1, 3306) -or
         $values.MYSQL_USERNAME -notmatch '^[A-Za-z0-9_]+$' -or [string]::IsNullOrEmpty($values.MYSQL_PASSWORD) -or
         $values.MYSQL_PASSWORD -match '[\r\n]') { throw 'G28 Compose의 DB로 확인되지 않아 쓰지 않습니다.' }
-    return [pscustomobject]@{ auth = $auth[0]; database = $database[0]; schema = $schema; values = $values }
+    return [pscustomobject]@{ auth = $auth[0]; database = $database[0]; schema = $schema; values = $values;
+        sqlHost = $uri.DnsSafeHost; sqlPort = 3306 }
 }
 
-function Get-NativeAccountDatabase {
+function Get-HostAccountDatabase {
     param([uri]$Uri)
     if ($Uri.Host -ne '192.168.10.137' -or $Uri.Port -ne 3306 -or
         @(Get-NetIPAddress -IPAddress $Uri.Host -ErrorAction Stop).Count -eq 0) {
         throw 'G28 자체 DB 주소로 확인되지 않습니다.'
     }
+    $publishedIds = @(Invoke-HttpsDocker @('ps', '--quiet', '--filter', 'publish=3306'))
+    $hostContainers = @($publishedIds | ForEach-Object { Read-HttpsContainer $_ })
+    $script:accountDatabaseBoundary.hostPublishedImages = @($hostContainers.Config.Image)
+    $published = @($hostContainers | Where-Object {
+        $_.State.Running -and $_.Config.Image -match '(^|/)(mysql(-server)?|mariadb)(:|@)' -and
+        @($_.NetworkSettings.Ports.'3306/tcp' | Where-Object {
+            $_.HostPort -eq '3306' -and $_.HostIp -in @('0.0.0.0','::',$Uri.Host)
+        }).Count -ge 1
+    })
+    $script:accountDatabaseBoundary.publishedMysqlImages = @($published.Config.Image)
+    if ($published.Count -gt 1) { throw 'G28 게시 DB를 하나로 식별할 수 없습니다.' }
+    if ($published.Count -eq 1) { return $published[0] }
     $owners = @(Get-NetTCPConnection -State Listen -LocalPort 3306 -ErrorAction Stop |
         Where-Object { $_.LocalAddress -in @($Uri.Host, '0.0.0.0', '::') } |
         Select-Object -ExpandProperty OwningProcess -Unique)
     if ($owners.Count -ne 1) { throw 'G28 DB 수신 프로세스를 하나로 확인하지 못했습니다.' }
     $process = Get-Process -Id $owners[0] -ErrorAction Stop
+    $script:accountDatabaseBoundary.processName = $process.ProcessName
+    $script:accountDatabaseBoundary.executablePathAvailable = [bool]$process.Path
     if ($process.ProcessName -ne 'mysqld' -or -not $process.Path -or
         [IO.Path]::GetFullPath($process.Path) -notlike 'C:\Program Files\MySQL\*\bin\mysqld.exe') {
         throw '포트 전달이 아닌 G28 MySQL 프로세스로 확인되지 않습니다.'
@@ -96,7 +111,7 @@ function New-AccountMysqlProcess {
     param($Context)
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $Context.database.client
-    $start.Arguments = '--protocol=TCP --host=' + $Context.database.host +
+    $start.Arguments = '--no-defaults --no-login-paths --protocol=TCP --host=' + $Context.database.host +
         ' --port=3306 --batch --skip-column-names --default-character-set=utf8mb4 --user=' +
         $Context.values.MYSQL_USERNAME + ' ' + $Context.schema
     $start.UseShellExecute = $false
@@ -104,6 +119,12 @@ function New-AccountMysqlProcess {
     $start.RedirectStandardInput = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
+    $start.EnvironmentVariables.Clear()
+    foreach ($name in @('SystemRoot', 'WINDIR', 'TEMP', 'TMP')) {
+        if ([Environment]::GetEnvironmentVariable($name)) {
+            $start.EnvironmentVariables[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+    }
     $start.EnvironmentVariables['MYSQL_PWD'] = $Context.values.MYSQL_PASSWORD
     return $start
 }
@@ -130,8 +151,8 @@ function Invoke-AccountSql {
         finally { $process.Dispose() }
     }
     $arguments = @('exec', '-i', $Context.database.Id, 'sh', '-c',
-        'IFS= read -r MYSQL_PWD; export MYSQL_PWD; exec mysql --batch --skip-column-names --default-character-set=utf8mb4 --user="$1" "$2"',
-        '--', $Context.values.MYSQL_USERNAME, $Context.schema)
+        'IFS= read -r MYSQL_PWD; export MYSQL_PWD; exec mysql --no-defaults --no-login-paths --protocol=TCP --host="$3" --port="$4" --batch --skip-column-names --default-character-set=utf8mb4 --user="$1" "$2"',
+        '--', $Context.values.MYSQL_USERNAME, $Context.schema, $Context.sqlHost, [string]$Context.sqlPort)
     return Invoke-AccountDocker $arguments ($Context.values.MYSQL_PASSWORD + "`n" + $Sql)
 }
 

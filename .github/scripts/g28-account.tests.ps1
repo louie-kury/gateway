@@ -21,7 +21,12 @@ try {
     $database = [pscustomobject]@{ Id = ('b' * 64); State = @{ Running = $true }; Config = @{ Image = 'mysql:8.4' };
         NetworkSettings = @{ Networks = @{ 'docker-compose_default' = @{ Aliases = @('mysql') } } } }
     function Assert-HttpsAuthDisabled { }
-    function Invoke-HttpsDocker { param($Arguments) return @($auth.Id, $database.Id) }
+    $publishedDb = $false
+    function Invoke-HttpsDocker {
+        param($Arguments)
+        if ($Arguments[0] -eq 'ps') { if ($publishedDb) { return $database.Id }; return @() }
+        return @($auth.Id, $database.Id)
+    }
     function Read-HttpsContainer { param($Id) if ($Id -eq $auth.Id) { return $auth }; return $database }
     $context = Get-AccountContext
     Assert-AccountCheck ($context.database.Id -eq $database.Id -and $context.schema -eq 'svc_identity')
@@ -35,16 +40,23 @@ try {
     function Get-Process { param($Id, $ErrorAction) return @{ ProcessName = $nativeName; Path = 'C:\Program Files\MySQL\MySQL Server 8.4\bin\mysqld.exe' } }
     function Test-Path { param($LiteralPath) return $true }
     function Get-Item { param($LiteralPath) return @{ Attributes = [IO.FileAttributes]::Normal } }
-    $native = Get-NativeAccountDatabase ([uri]'mysql://192.168.10.137:3306/svc_identity')
+    $publishedDb = $true
+    $database.NetworkSettings.Ports = [pscustomobject]@{ '3306/tcp' = @(
+        @{ HostIp = '0.0.0.0'; HostPort = '3306' }, @{ HostIp = '::'; HostPort = '3306' }) }
+    Assert-AccountCheck ((Get-HostAccountDatabase ([uri]'mysql://192.168.10.137:3306/svc_identity')).Id -eq $database.Id)
+    $publishedDb = $false
+    $native = Get-HostAccountDatabase ([uri]'mysql://192.168.10.137:3306/svc_identity')
     Assert-AccountCheck ($native.provider -eq 'windows-mysql' -and $native.Id -match '^[a-f0-9]{64}$')
     $nativeName = 'ssh'
-    Assert-AccountRejected { Get-NativeAccountDatabase ([uri]'mysql://192.168.10.137:3306/svc_identity') }
+    Assert-AccountRejected { Get-HostAccountDatabase ([uri]'mysql://192.168.10.137:3306/svc_identity') }
     $nativeName = 'mysqld'
     $nativeContext = [pscustomobject]@{ database = $native; schema = 'svc_identity'; values = $context.values }
     $nativeStart = New-AccountMysqlProcess $nativeContext
     Assert-AccountCheck ($nativeStart.EnvironmentVariables['MYSQL_PWD'] -eq $canary -and
         $nativeStart.Arguments -notmatch [regex]::Escape($canary) -and $nativeStart.CreateNoWindow -and
-        $nativeStart.Arguments.Contains('--host=192.168.10.137'))
+        $nativeStart.Arguments.Contains('--host=192.168.10.137') -and
+        $nativeStart.Arguments.StartsWith('--no-defaults --no-login-paths ') -and
+        $nativeStart.EnvironmentVariables.Count -le 5)
     $auth.Config.Env = @('MYSQL_URL=jdbc:mysql://outside.invalid/wrong',
         'SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/svc_identity','SPRING_DATASOURCE_USERNAME=auth_user',
         "SPRING_DATASOURCE_PASSWORD=$canary")
