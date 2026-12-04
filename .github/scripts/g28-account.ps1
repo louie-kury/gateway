@@ -13,6 +13,7 @@ function New-AccountSqlInput {
 
 function Invoke-AccountDocker {
     param([string[]]$Arguments, [string]$InputText)
+    $script:accountRedisError = $null
     $previousEncoding = $OutputEncoding
     $previousErrorAction = $ErrorActionPreference
     try {
@@ -22,6 +23,9 @@ function Invoke-AccountDocker {
         $script:accountNativeExit = $LASTEXITCODE
         foreach ($line in $output) {
             if ([string]$line -match '^ERROR\s+(\d{4})\s') { $script:accountMysqlError = [int]$Matches[1] }
+            if ([string]$line -match '(?i)NOAUTH|WRONGPASS|AUTH failed') { $script:accountRedisError = 'authentication' }
+            elseif ([string]$line -match '(?i)Could not connect to Redis|Connection refused') { $script:accountRedisError = 'connection' }
+            elseif ([string]$line -match '(?i)not found|executable file') { $script:accountRedisError = 'tool-unavailable' }
         }
         if ($LASTEXITCODE -ne 0) { throw 'Docker 요청 실패' }
         return $output

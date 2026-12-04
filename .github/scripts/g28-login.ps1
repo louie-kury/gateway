@@ -505,7 +505,8 @@ if ($MyInvocation.InvocationName -ne '.') {
     catch {
         $check = if ($_.Exception.Message -cmatch '^Login verification check failed: ([a-z0-9-]+)\.$') { $Matches[1] } else { 'protected-error' }
         @{ operation = $Operation; succeeded = $false; check = $check; stage = $script:loginStage;
-            sourceLine = $_.InvocationInfo.ScriptLineNumber } | ConvertTo-Json
+            sourceLine = $_.InvocationInfo.ScriptLineNumber; nativeExit = $script:accountNativeExit;
+            redisError = $script:accountRedisError } | ConvertTo-Json
         Write-Error 'G28 로그인 검증이 실패했습니다. 비밀값 보호를 위해 원문은 출력하지 않습니다.'; exit 1
     }
 }
