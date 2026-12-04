@@ -1,0 +1,104 @@
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\g28-login.ps1"
+
+function Assert-LoginRejected {
+    param([scriptblock]$Call)
+    $rejected = $false
+    try { & $Call | Out-Null } catch { $rejected = $true }
+    Assert-LoginCheck $rejected 'must-reject'
+}
+function ConvertTo-TestBase64Url {
+    param([byte[]]$Value)
+    return [Convert]::ToBase64String($Value).TrimEnd('=').Replace('+','-').Replace('/','_')
+}
+function New-TestJwt {
+    param($Header, $Claims, [string]$Secret)
+    $signed = (ConvertTo-TestBase64Url ([Text.Encoding]::UTF8.GetBytes(($Header | ConvertTo-Json -Compress)))) + '.' +
+        (ConvertTo-TestBase64Url ([Text.Encoding]::UTF8.GetBytes(($Claims | ConvertTo-Json -Compress))))
+    $hmac = New-Object ("Security.Cryptography.HMACSHA" + $Header.alg.Substring(2))
+    try { $hmac.Key = [Text.Encoding]::UTF8.GetBytes($Secret); $signature = $hmac.ComputeHash([Text.Encoding]::ASCII.GetBytes($signed)) }
+    finally { $hmac.Dispose() }
+    return $signed + '.' + (ConvertTo-TestBase64Url $signature)
+}
+
+$uuid = '11111111-1111-1111-1111-111111111111'
+$now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$claims = @{ iss = 'gateway'; aud = @('gateway-auth17-probe'); sub = $uuid; accountId = $uuid;
+    iat = $now; exp = $now + 60; jti = $uuid }
+foreach ($case in @(@{ secret = ('x' * 32); alg = 'HS256' }, @{ secret = ('x' * 48); alg = 'HS384' },
+    @{ secret = ('x' * 64); alg = 'HS512' }, @{ secret = ('A' * 63) + '='; alg = 'HS512' },
+    @{ secret = ' ' + ('x' * 30) + ' '; alg = 'HS256' })) {
+    $token = New-TestJwt @{ alg = $case.alg } $claims $case.secret
+    Assert-LoginInternalToken $token $case.secret $uuid
+    Assert-LoginRejected { Assert-LoginInternalToken $token ('wrong' * 13) $uuid }
+    $claims.aud = @('other-service')
+    $wrongAudience = New-TestJwt @{ alg = $case.alg } $claims $case.secret
+    Assert-LoginRejected { Assert-LoginInternalToken $wrongAudience $case.secret $uuid }
+    $claims.aud = @('gateway-auth17-probe')
+}
+$claims.exp = $now - 60
+$expired = New-TestJwt @{ alg = 'HS256' } $claims ('x' * 32)
+Assert-LoginRejected { Assert-LoginInternalToken $expired ('x' * 32) $uuid }
+Assert-LoginRejected { Read-LoginJwt 'invalid.token' }
+Assert-LoginRejected { ConvertFrom-LoginBase64Url 'invalid=' }
+
+$rsa = New-Object Security.Cryptography.RSACryptoServiceProvider(2048)
+$rsa.PersistKeyInCsp = $false
+try {
+    $public = $rsa.ExportParameters($false)
+    $jwks = @{ keys = @(@{ kid = 'test-key'; kty = 'RSA'; alg = 'RS256'; use = 'sig';
+        n = (ConvertTo-TestBase64Url $public.Modulus); e = (ConvertTo-TestBase64Url $public.Exponent) }) }
+    $accessClaims = @{ iss = 'https://auth.dev.example.invalid'; aud = @('gateway-dev'); sub = $uuid; iat = $now; exp = $now + 900 }
+    $signed = (ConvertTo-TestBase64Url ([Text.Encoding]::UTF8.GetBytes('{"alg":"RS256","kid":"test-key"}'))) + '.' +
+        (ConvertTo-TestBase64Url ([Text.Encoding]::UTF8.GetBytes(($accessClaims | ConvertTo-Json -Compress))))
+    $signature = $rsa.SignData([Text.Encoding]::ASCII.GetBytes($signed), [Security.Cryptography.HashAlgorithmName]::SHA256,
+        [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $token = $signed + '.' + (ConvertTo-TestBase64Url $signature)
+    Assert-LoginAccessToken $token $jwks $uuid 'https://auth.dev.example.invalid' 'gateway-dev'
+    $signature[0] = $signature[0] -bxor 1
+    Assert-LoginRejected { Assert-LoginAccessToken ($signed + '.' + (ConvertTo-TestBase64Url $signature)) $jwks $uuid 'https://auth.dev.example.invalid' 'gateway-dev' }
+    Assert-LoginRejected { Assert-LoginAccessToken $token $jwks $uuid 'https://wrong.invalid' 'gateway-dev' }
+} finally { $rsa.Dispose() }
+
+$script:capturedArguments = $null
+$script:capturedInput = $null
+function Invoke-AccountDocker {
+    param($Arguments, $InputText)
+    $script:capturedArguments = $Arguments; $script:capturedInput = $InputText
+    return @('HTTP/1.1 200 OK', 'Cache-Control: no-store', '', '{"data":{}}')
+}
+$response = Invoke-LoginRequest '/auth-service/api/auth/login' @('X-BFF-Internal-Key: TEST_ONLY_CANARY') @{ password = 'TEST_ONLY_PASSWORD' }
+Assert-LoginCheck ($response.status -eq 200 -and $response.headers['cache-control'] -ceq 'no-store') 'http-parse'
+Assert-LoginCheck (($capturedArguments -join ' ') -notmatch 'TEST_ONLY' -and $capturedInput -match 'TEST_ONLY_CANARY' -and
+    $capturedInput -match 'cacert' -and $capturedInput -notmatch 'insecure') 'stdin-tls'
+Assert-LoginRejected { Invoke-LoginRequest '/test' @("X-Injected: value`r`nOther: bad") }
+
+$script:authContainer = [pscustomobject]@{ Image = 'sha256:test'; Config = @{ Env = @('AUTH_LOGIN_JWT_ENABLED=false',
+    'AUTH_LOGIN_TRUSTED_PEERS=', 'OTHER=TEST_ONLY_CANARY'); Labels = @{ 'com.docker.compose.project' = 'test' } };
+    Mounts = @(); HostConfig = @{ PortBindings = @{} }; NetworkSettings = @{ Networks = @{ test = @{} } } }
+$script:loginState = [pscustomobject]@{ authImage = $authContainer.Image; project = 'test'; composeHash = 'TEST-HASH';
+    authEnvironment = [pscustomobject](Get-LoginEnvironment $authContainer); authShape = (Get-LoginShape $authContainer);
+    gatewayPeer = '172.22.0.123' }
+function Get-LoginAuth { return $script:authContainer }
+function Get-FileHash { param($LiteralPath, $Algorithm) return @{ Hash = 'TEST-HASH' } }
+function Set-Content {
+    param($LiteralPath, $Encoding, [Parameter(ValueFromPipeline)]$Value)
+    process { $script:overrideBody = $Value | ConvertFrom-Json }
+}
+function Invoke-HttpsDocker {
+    param($Arguments)
+    $script:authContainer.Config.Env = @($script:overrideBody.services.'auth-service'.environment.PSObject.Properties |
+        ForEach-Object { "$($_.Name)=$($_.Value)" })
+}
+$previousCompose = $env:DEV_COMPOSE_DIR
+try {
+    $env:DEV_COMPOSE_DIR = 'C:\Users\G28\Desktop\docker-compose'
+    Set-LoginAuth $true
+    Assert-LoginCheck ($overrideBody.services.'auth-service'.environment.AUTH_LOGIN_JWT_ENABLED -ceq 'true' -and
+        $overrideBody.services.'auth-service'.environment.AUTH_LOGIN_TRUSTED_PEERS -ceq '172.22.0.123') 'enable-exact-peer'
+    Set-LoginAuth $false
+    Assert-LoginCheck ((Get-LoginShape $authContainer) -ceq $loginState.authShape) 'restore-original-environment'
+    $authContainer.Image = 'sha256:changed'
+    Assert-LoginRejected { Set-LoginAuth $false }
+} finally { $env:DEV_COMPOSE_DIR = $previousCompose }
+Write-Output 'PASS: RS256/JWKS, HMAC UTF-8 key boundaries, claims, stdin-only secrets, TLS, exact peer and Auth restore (no resources created)'

@@ -99,4 +99,15 @@ gh workflow run 440450912 --repo louie-kury/gateway --ref feat/17-auth-jwks-vali
 - `Cleanup`은 Auth 비활성 확인 후 기록된 G28 DB·난수 로그인 ID·이메일·가능하면 가입 응답 UUID가 모두 일치하는 계정 한 개만 트랜잭션에서 정리한다. user_profile, login_credential, account 순서이며 다른 행은 건드리지 않는다. 가입 응답이 유실됐어도 요청 전 저장한 난수 로그인 ID와 이메일로 확인한다. 소유 기록 누락·대상 불명확·알 수 없는 파일은 자동 삭제하지 않는다. 발송한 인증번호는 TTL로 만료되며, 가입 증명은 사용 후 폐기한다.
 - 가입 완료 또는 실패 정리 후 임시 GitHub Secret 두 개도 삭제한다. 후속 로그인 검증에서 발급된 Refresh Token은 해당 토큰의 해시 키만 별도로 정리해야 하며, Access Token의 즉시 폐기는 현재 구현 범위가 아니다.
 
+## G28 실제 로그인 검증
+
+`g28-login.ps1`은 #17의 승인된 격리 계정·기존 배포 이미지를 사용한다. **내 PC G24**에서 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .github/scripts/g28-login.tests.ps1`로 자원 없는 자체검사를 실행한다. push/PR도 자체검사만 실행한다. 실제 작업은 **배포 서버 G28**의 `g28-login.yml` 수동 실행에서 승인된 작업 브랜치 ref, `operation=Inspect|Run|Recover`, `execution_approved=true`로 선택한다.
+
+- `Inspect`는 Auth 로그인 비활성·생성 계정 소유·실제 Compose와 유효 환경 일치·Refresh 기록을 지울 동일 Redis DB/접속·컴파일러를 확인한다. 이 단계는 로그인과 설정을 변경하지 않는다.
+- `Run` 전에 임시 HTTPS의 `Verify`가 성공해야 한다. 만료·자원 부재는 기존 HTTPS `Cleanup` → `Prepare`로 처리한다. 로그인의 전용 BFF 비밀값은 실행 때 생성하며 테스트 호출자 컨테이너의 정확한 직접 연결 IP만 허용한다. 인증서·호스트명·유효기간을 확인하는 TLS와 잘못된 비밀값·누락/중복/잘못된 IP·미허용 피어의 403을 먼저 확인한다.
+- 신뢰 경로 확인 후에만 기존 Auth를 같은 이미지로 재생성하여 `AUTH_LOGIN_JWT_ENABLED=true`, `AUTH_LOGIN_TRUSTED_PEERS=임시 Gateway의 실제 IP`를 적용한다. 기존 Compose 파일은 수정하지 않는다. 원래 유효 환경·이미지·마운트·포트·네트워크와 Compose 해시는 현재 사용자/SYSTEM 전용 `C:\Users\G28\AppData\Local\Temp\gateway-auth17-login`에 보관한다. 다른 설정의 동시 변경이 발견되면 덮어쓰지 않는다.
+- 공식 로그인 200·no-store, 잘못된 비밀번호 401·제한 429, 내부 JWKS 공개키의 RS256 서명·클레임을 검사한다. 추가 임시 `lb://gateway-auth17-probe` 수신기로 위조 신원 헤더의 재설정, 계정 UUID, 내부 토큰 서명·클레임을 확인한다. 기존 7개 라우트는 유지하며 임시 수신기 결과를 Media나 다른 업무 서비스의 수신 호환성으로 처리하지 않는다. 이 호출자는 실제 BFF 구현도 아니다.
+- `finally`와 워크플로의 후속 `Recover`는 Auth의 원래 비활성 환경·이미지·마운트·포트·네트워크 복구, 이번 Refresh Token 해시 키의 UUID 소유 확인 후 삭제, 소유 라벨로 확인한 호출자·수신기·HTTPS 컨테이너와 인증서/임시 파일 정리를 수행한다. 강제 실행기 종료 등으로 남으면 같은 ref의 `Recover`를 실행한다. 복구 파일이 없거나 소유권·상태가 다르면 자동 삭제하지 않는다. 응답 유실로 발급 토큰을 확인하지 못한 경우는 정리 완료로 판정하지 않는다.
+- 성공 후 기존 계정 workflow의 `Cleanup`으로 격리 계정을 삭제한다. 정상/실패 및 기존 서비스 복구를 확인한 뒤 실제 업무 서비스 미검증 범위와 함께 이슈에 기록한다. EC2·Media 설정/배포·BFF 구현은 변경하지 않는다.
+
 **내 PC G24**에서는 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .github/scripts/g28-account.tests.ps1`로 자원 없는 자체검사를 수행한다. `g28-account.yml`의 push/PR도 자체검사만 실행한다. 실제 작업은 승인된 소스 ref를 지정한 수동 API 실행으로 operation과 execution_approved를 명시한다. 인증번호를 채팅·커밋·워크플로 입력에 적지 않고 임시 Secret으로만 입력한다.

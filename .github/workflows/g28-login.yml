@@ -1,0 +1,68 @@
+name: G28 실제 인증 연동 검증
+
+on:
+  push:
+    branches: [feat/17-auth-jwks-validation]
+    paths:
+      - .github/scripts/g28-login*.ps1
+      - .github/scripts/Auth17Probe.java
+      - .github/workflows/g28-login.yml
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/scripts/g28-login*.ps1
+      - .github/scripts/Auth17Probe.java
+      - .github/workflows/g28-login.yml
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [Inspect, Run, Recover]
+        default: Inspect
+      execution_approved:
+        type: boolean
+        default: false
+        description: G28 임시 신뢰 설정·로그인·복구의 실행 승인
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'compose-deploy-dev' || format('g28-login-check-{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: false
+
+jobs:
+  login:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 자원 없는 자체검사
+        shell: powershell
+        run: .\.github\scripts\g28-login.tests.ps1
+      - name: G28 배포 지침 확인
+        if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true
+        shell: powershell
+        run: |
+          foreach ($path in @('C:\AGENTS.md', 'C:\Users\AGENTS.md', 'C:\Users\G28\AGENTS.md',
+              'C:\Users\G28\Desktop\AGENTS.md', 'C:\Users\G28\Desktop\docker-compose\AGENTS.md',
+              'C:\Users\G28\AppData\AGENTS.md', 'C:\Users\G28\AppData\Local\AGENTS.md',
+              'C:\Users\G28\AppData\Local\Temp\AGENTS.md')) {
+              if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Encoding UTF8 }
+          }
+      - name: 승인된 인증 검증 작업
+        if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true
+        shell: powershell
+        env:
+          DEV_COMPOSE_DIR: ${{ vars.DEV_COMPOSE_DIR }}
+          LOGIN_OPERATION: ${{ inputs.operation }}
+        run: .\.github\scripts\g28-login.ps1 -Operation $env:LOGIN_OPERATION
+      - name: 실패 시 복구 재확인
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.execution_approved == true && inputs.operation == 'Run'
+        shell: powershell
+        env:
+          DEV_COMPOSE_DIR: ${{ vars.DEV_COMPOSE_DIR }}
+        run: .\.github\scripts\g28-login.ps1 -Operation Recover
