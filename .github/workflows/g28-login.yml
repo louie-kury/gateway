@@ -40,6 +40,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: 검증 소스 존재 확인
+        if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true && inputs.operation == 'Inspect'
+        shell: powershell
+        run: |
+          [pscustomobject]@{ loginScriptExists = (Test-Path -LiteralPath '.github/scripts/g28-login.ps1');
+              selfCheckExists = (Test-Path -LiteralPath '.github/scripts/g28-login.tests.ps1') } | ConvertTo-Json
       - name: 자원 없는 자체검사
         shell: powershell
         run: .\.github\scripts\g28-login.tests.ps1
