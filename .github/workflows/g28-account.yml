@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: compose-deploy-dev
+  group: ${{ github.event_name == 'workflow_dispatch' && 'compose-deploy-dev' || format('g28-account-check-{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: false
 
 jobs:
