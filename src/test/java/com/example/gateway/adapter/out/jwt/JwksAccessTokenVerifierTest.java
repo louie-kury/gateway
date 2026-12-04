@@ -74,7 +74,7 @@ class JwksAccessTokenVerifierTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"malformed", "e30.e30.signature", "", "a.b.c.d"})
+    @ValueSource(strings = {"malformed", "e30.e30.signature", "", "a.b.c.d", "a!aa.e30.signature"})
     void rejectsMalformedTokens(String token) {
         StepVerifier.create(verifier.verify(token)).expectError(InvalidAccessTokenException.class).verify();
     }

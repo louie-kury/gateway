@@ -223,6 +223,14 @@ class GatewayApplicationTests {
         assertThat(LOGIN_CALLS).hasValue(callsBefore + 1);
     }
 
+    @Test
+    void malformedJwtHeaderReturns401() {
+        WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build()
+                .get().uri("/member-service/api/members/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer a!aa.e30.signature")
+                .exchange().expectStatus().isUnauthorized();
+    }
+
     private String accessToken() {
         return Jwts.builder()
                 .header().keyId("test-key").and()

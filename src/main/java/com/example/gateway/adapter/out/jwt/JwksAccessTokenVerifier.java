@@ -49,7 +49,7 @@ public class JwksAccessTokenVerifier implements VerifyAccessTokenPort {
                 throw new InvalidAccessTokenException();
             }
             return kid.asString();
-        } catch (IllegalArgumentException | tools.jackson.core.JacksonException exception) {
+        } catch (JwtException | IllegalArgumentException | tools.jackson.core.JacksonException exception) {
             throw new InvalidAccessTokenException(exception);
         }
     }
