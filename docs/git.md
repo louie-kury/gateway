@@ -113,4 +113,4 @@ test: 위조 신원 헤더 제거 검증
 4. **머지** — 사람이 [Ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)과 브랜치 보호 규칙을 확인한 뒤 병합한다.
 5. **종료·정리** — [PR과 이슈 완료](#pr과-이슈-완료-확인)를 각각 확인한다. 보존할 작업이 없는 브랜치 삭제와 로컬 `dev` 동기화도 승인된 범위에서 수행한다.
 
-개발 배포 서버 검증과 이후 `main`·EC2 단계는 [환경과 개발 배포](workflow.md#환경과-개발-배포)를 따른다.
+개발 배포 확인과 이후 `main`·운영 배포 단계는 [개발 배포](workflow.md#개발-배포)를 따른다.
