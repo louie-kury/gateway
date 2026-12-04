@@ -1,4 +1,6 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([switch]$DockerTransport)
+
+$ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\g28-account.ps1"
 $previousRunner = $env:RUNNER_NAME
 $previousDirectory = $env:DEV_COMPOSE_DIR
@@ -15,6 +17,20 @@ function Assert-AccountRejected {
     Assert-AccountCheck $rejected
 }
 try {
+    if ($DockerTransport) {
+        $transportCases = @('G28TransportCanary17', 'G28 canary !#=$ with spaces',
+            ([string][char]0xD55C + 'G28Canary17'), '  G28 canary trailing  ')
+        foreach ($text in $transportCases) {
+            $transportArguments = @('run', '--rm', '--interactive', '--pull=never', '--network', 'none',
+                '--entrypoint', 'sh', 'mysql:8.4.13', '-c', ($mysqlPasswordRead + '; printenv MYSQL_PWD | sha256sum'))
+            $raw = @(Invoke-AccountDocker $transportArguments (New-AccountSqlInput $text 'SELECT 1;'))
+            $hash = [Security.Cryptography.SHA256]::Create()
+            try { $expected = ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($text + "`n")))).Replace('-','').ToLowerInvariant() }
+            finally { $hash.Dispose() }
+            Assert-AccountCheck (([string]$raw[0]).StartsWith($expected))
+        }
+        Write-Output 'PASS: real Docker stdin preserves ASCII, whitespace, UTF-8 and trailing spaces (network disabled, no DB started)'
+    }
     $env:RUNNER_NAME = 'G28'; $env:DEV_COMPOSE_DIR = 'C:\Users\G28\Desktop\docker-compose'
     $auth = [pscustomobject]@{ Id = ('a' * 64); Config = @{ Labels = @{ 'com.docker.compose.service' = 'auth-service' };
         Env = @('MYSQL_URL=jdbc:mysql://mysql:3306/svc_identity','MYSQL_USERNAME=auth_user',"MYSQL_PASSWORD=$canary") } }
@@ -104,7 +120,7 @@ try {
     }
     Invoke-AccountSql $context 'SELECT 1;' | Out-Null
     Assert-AccountCheck (($sentArguments -join ' ') -notmatch [regex]::Escape($canary))
-    Assert-AccountCheck ($sentInput -eq ($canary + "`nSELECT 1;"))
+    Assert-AccountCheck ($sentInput -eq ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($canary)) + "`nSELECT 1;"))
     $response = Invoke-AccountApi $context 'verify' @{ email = 'test@example.invalid'; code = '123456' }
     Assert-AccountCheck ($response.status -eq 200 -and $sentArguments[-1] -eq 'http://127.0.0.1:8080/api/auth/signup/email/verify')
     Assert-AccountCheck (($sentArguments -join ' ') -notmatch '123456' -and $sentInput -match '123456')

@@ -4,6 +4,12 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\g28-https.ps1"
 $accountDirectory = 'C:\Users\G28\AppData\Local\Temp\gateway-auth17-account'
 $accountFile = Join-Path $accountDirectory 'account.json'
+$mysqlPasswordRead = 'IFS= read -r ACCOUNT_PASSWORD64; MYSQL_PWD=$(printf %s $ACCOUNT_PASSWORD64 | base64 --decode --ignore-garbage) || exit 1; export MYSQL_PWD'
+
+function New-AccountSqlInput {
+    param([string]$Password, [string]$Sql)
+    return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Password)) + "`n" + $Sql
+}
 
 function Invoke-AccountDocker {
     param([string[]]$Arguments, [string]$InputText)
@@ -151,9 +157,9 @@ function Invoke-AccountSql {
         finally { $process.Dispose() }
     }
     $arguments = @('exec', '-i', $Context.database.Id, 'sh', '-c',
-        'IFS= read -r MYSQL_PWD; export MYSQL_PWD; exec mysql --no-defaults --no-login-paths --protocol=TCP --host="$3" --port="$4" --batch --skip-column-names --default-character-set=utf8mb4 --user="$1" "$2"',
+        ($mysqlPasswordRead + '; exec mysql --no-defaults --no-login-paths --protocol=TCP --host="$3" --port="$4" --batch --skip-column-names --default-character-set=utf8mb4 --user="$1" "$2"'),
         '--', $Context.values.MYSQL_USERNAME, $Context.schema, $Context.sqlHost, [string]$Context.sqlPort)
-    return Invoke-AccountDocker $arguments ($Context.values.MYSQL_PASSWORD + "`n" + $Sql)
+    return Invoke-AccountDocker $arguments (New-AccountSqlInput $Context.values.MYSQL_PASSWORD $Sql)
 }
 
 function Invoke-AccountApi {
