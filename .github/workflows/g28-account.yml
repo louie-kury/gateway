@@ -1,0 +1,54 @@
+name: G28 테스트 계정
+
+on:
+  push:
+    branches: [feat/17-auth-jwks-validation]
+    paths:
+      - .github/scripts/g28-account.ps1
+      - .github/scripts/g28-account.tests.ps1
+      - .github/workflows/g28-account.yml
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/scripts/g28-account.ps1
+      - .github/scripts/g28-account.tests.ps1
+      - .github/workflows/g28-account.yml
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [Inspect, SendCode, Signup, Cleanup]
+        default: Inspect
+      execution_approved:
+        description: 승인된 G28 테스트 계정 작업
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compose-deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  account:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 자원 생성 없는 자체검사
+        shell: powershell
+        run: .\.github\scripts\g28-account.tests.ps1
+      - name: 승인된 계정 작업
+        if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true
+        shell: powershell
+        env:
+          DEV_COMPOSE_DIR: ${{ vars.DEV_COMPOSE_DIR }}
+          ACCOUNT_OPERATION: ${{ inputs.operation }}
+          GATEWAY17_SIGNUP_EMAIL: ${{ secrets.GATEWAY17_SIGNUP_EMAIL }}
+          GATEWAY17_SIGNUP_CODE: ${{ secrets.GATEWAY17_SIGNUP_CODE }}
+        run: .\.github\scripts\g28-account.ps1 -Operation $env:ACCOUNT_OPERATION

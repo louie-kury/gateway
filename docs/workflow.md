@@ -87,3 +87,16 @@ gh workflow run 440450912 --repo louie-kury/gateway --ref feat/17-auth-jwks-vali
 ```
 
 기존 Gateway를 바꾸지 않으므로 서비스 설정 롤백 대신 임시 자원 정리로 복구한다. 남은 컨테이너가 없고 해당 임시 디렉터리·인증서가 정리됐는지 확인한 후, 별도로 기존 Gateway의 이미지·기동·공개 경로가 유지되는지 점검한다.
+
+## G28 테스트 계정
+
+`g28-account.ps1`은 승인된 #17 격리 계정을 공식 Auth 가입 API로 생성한다. Auth 소스·설정·로그인 활성화와 EC2·Media는 변경하지 않는다. Auth의 DB 주소가 같은 G28 Compose 네트워크의 MySQL 컨테이너 별칭으로 확인되지 않으면 중단한다. 각 작업 전 `WHERE 1=0`인 세 테이블의 삭제문을 트랜잭션에서 실행 후 롤백해 실제 행을 바꾸지 않고 정리 권한을 확인한다.
+
+- `Inspect`는 로컬 DB 접속·정리 권한과 메일 설정 존재 여부를 확인한다. 주소·DB 자격증명은 출력하지 않는다.
+- `SendCode`는 `GATEWAY17_SIGNUP_EMAIL` 임시 GitHub Secret으로 전달받은 주소에 공식 가입 인증메일을 보낸다. 주소가 이미 등록돼 있거나 발송 제한에 걸리면 중단하며, 기존 계정을 덮어쓰지 않는다. 인증번호는 5분 유효하다.
+- `Signup`은 `GATEWAY17_SIGNUP_CODE` 임시 Secret의 6자리 번호를 검증한 뒤 공식 가입 API를 호출한다. Secret 값은 입력/로그에 노출하지 않고 요청은 Auth 컨테이너 내부 127.0.0.1의 curl 표준입력으로 전달한다. 테스트용 이름·주소·전화번호·생일·성별과 난수 로그인 ID·비밀번호를 사용한다. 생성 결과가 소유 기록과 맞아야 완료한다.
+- 계정 기록은 `C:\Users\G28\AppData\Local\Temp\gateway-auth17-account\account.json`에 두며 현재 사용자와 SYSTEM만 접근한다. 이메일·비밀번호·계정 UUID는 이 파일에서만 관리하고 이슈/PR/로그에 출력하지 않는다.
+- `Cleanup`은 Auth 비활성 확인 후 기록된 G28 DB·난수 로그인 ID·이메일·가능하면 가입 응답 UUID가 모두 일치하는 계정 한 개만 트랜잭션에서 정리한다. user_profile, login_credential, account 순서이며 다른 행은 건드리지 않는다. 가입 응답이 유실됐어도 요청 전 저장한 난수 로그인 ID와 이메일로 확인한다. 소유 기록 누락·대상 불명확·알 수 없는 파일은 자동 삭제하지 않는다. 발송한 인증번호는 TTL로 만료되며, 가입 증명은 사용 후 폐기한다.
+- 가입 완료 또는 실패 정리 후 임시 GitHub Secret 두 개도 삭제한다. 후속 로그인 검증에서 발급된 Refresh Token은 해당 토큰의 해시 키만 별도로 정리해야 하며, Access Token의 즉시 폐기는 현재 구현 범위가 아니다.
+
+**내 PC G24**에서는 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .github/scripts/g28-account.tests.ps1`로 자원 없는 자체검사를 수행한다. `g28-account.yml`의 push/PR도 자체검사만 실행한다. 실제 작업은 승인된 소스 ref를 지정한 수동 API 실행으로 operation과 execution_approved를 명시한다. 인증번호를 채팅·커밋·워크플로 입력에 적지 않고 임시 Secret으로만 입력한다.

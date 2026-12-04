@@ -1,0 +1,80 @@
+﻿$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\g28-account.ps1"
+$previousRunner = $env:RUNNER_NAME
+$previousDirectory = $env:DEV_COMPOSE_DIR
+$canary = 'TEST_ONLY_SECRET_MUST_NOT_APPEAR'
+function Assert-AccountCheck { param($Condition) if (-not $Condition) { throw '계정 안전장치 자체검사 실패' } }
+function Assert-AccountRejected {
+    param([scriptblock]$Call)
+    $rejected = $false
+    try { & $Call | Out-Null } catch {
+        if ($_ -match [regex]::Escape($canary)) { throw '오류 비밀값 노출' }
+        $rejected = $true
+    }
+    Assert-AccountCheck $rejected
+}
+try {
+    $env:RUNNER_NAME = 'G28'; $env:DEV_COMPOSE_DIR = 'C:\Users\G28\Desktop\docker-compose'
+    $auth = [pscustomobject]@{ Id = ('a' * 64); Config = @{ Labels = @{ 'com.docker.compose.service' = 'auth-service' };
+        Env = @('MYSQL_URL=jdbc:mysql://mysql:3306/svc_identity','MYSQL_USERNAME=auth_user',"MYSQL_PASSWORD=$canary") } }
+    $database = [pscustomobject]@{ Id = ('b' * 64); State = @{ Running = $true }; Config = @{ Image = 'mysql:8.4' };
+        NetworkSettings = @{ Networks = @{ 'docker-compose_default' = @{ Aliases = @('mysql') } } } }
+    function Assert-HttpsAuthDisabled { }
+    function Invoke-HttpsDocker { param($Arguments) return @($auth.Id, $database.Id) }
+    function Read-HttpsContainer { param($Id) if ($Id -eq $auth.Id) { return $auth }; return $database }
+    $context = Get-AccountContext
+    Assert-AccountCheck ($context.database.Id -eq $database.Id -and $context.schema -eq 'svc_identity')
+    $originalEnv = $auth.Config.Env
+    $auth.Config.Env = @('MYSQL_URL=jdbc:mysql://outside.invalid/svc_identity','MYSQL_USERNAME=auth_user',"MYSQL_PASSWORD=$canary")
+    Assert-AccountRejected { Get-AccountContext }
+    $auth.Config.Env = $originalEnv
+    $database.Config.Image = 'example/unrelated:test'
+    Assert-AccountRejected { Get-AccountContext }
+    $database.Config.Image = 'mysql:8.4'
+    $auth.Config.Env = @('MYSQL_URL=jdbc:mysql://mysql/svc_identity','MYSQL_USERNAME=bad user',"MYSQL_PASSWORD=$canary")
+    Assert-AccountRejected { Get-AccountContext }
+    $auth.Config.Env = $originalEnv
+    $env:RUNNER_NAME = 'G24'
+    Assert-AccountRejected { Get-AccountContext }
+    $env:RUNNER_NAME = 'G28'
+
+    $state = [pscustomobject]@{ owner = ('1' * 32); loginId = ('gw17' + ('1' * 16)); email = "test'case@example.invalid";
+        password = ('x' * 32); databaseId = $database.Id; schema = 'svc_identity'; uuid = $null; created = $false }
+    Assert-AccountState $state $context
+    $where = Get-AccountWhere $state
+    Assert-AccountCheck ($where -match 'CONVERT\(0x[0-9A-F]+ USING utf8mb4\)' -and $where -notmatch "test'case")
+    $state.loginId = "injected' OR 1=1"
+    Assert-AccountRejected { Assert-AccountState $state $context }
+    $state.loginId = 'gw17' + ('1' * 16)
+    $state.databaseId = 'other'
+    Assert-AccountRejected { Assert-AccountState $state $context }
+    $state.databaseId = $database.Id
+    $state.uuid = "injected'"
+    Assert-AccountRejected { Assert-AccountState $state $context }
+    $state.uuid = '11111111-1111-1111-1111-111111111111'
+    Assert-AccountCheck ((Get-AccountWhere $state).Contains("a.uuid='$($state.uuid)'"))
+
+    $sentArguments = $null; $sentInput = $null
+    function Invoke-AccountDocker {
+        param($Arguments, $InputText)
+        $script:sentArguments = $Arguments; $script:sentInput = $InputText
+        if ($Arguments[3] -eq 'curl') {
+            return @('{"data":{"emailVerificationProof":"test-only-placeholder"}}','200')
+        }
+        return '1'
+    }
+    Invoke-AccountSql $context 'SELECT 1;' | Out-Null
+    Assert-AccountCheck (($sentArguments -join ' ') -notmatch [regex]::Escape($canary))
+    Assert-AccountCheck ($sentInput -eq ($canary + "`nSELECT 1;"))
+    $response = Invoke-AccountApi $context 'verify' @{ email = 'test@example.invalid'; code = '123456' }
+    Assert-AccountCheck ($response.status -eq 200 -and $sentArguments[-1] -eq 'http://127.0.0.1:8080/api/auth/signup/email/verify')
+    Assert-AccountCheck (($sentArguments -join ' ') -notmatch '123456' -and $sentInput -match '123456')
+    $savedDirectory = $accountDirectory
+    $accountDirectory = 'C:\outside'
+    Assert-AccountRejected { Assert-AccountPath }
+    $accountDirectory = $savedDirectory
+    Write-Output 'PASS: local DB boundary, ownership, SQL escaping, stdin-only secrets, API allowlist and path guards (no mail or account created)'
+} finally {
+    $env:RUNNER_NAME = $previousRunner
+    $env:DEV_COMPOSE_DIR = $previousDirectory
+}
