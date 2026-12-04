@@ -91,11 +91,73 @@ Auth 기준 문서는 [API](https://github.com/louie-kury/KJH-auth-service/blob/
 
 ### 내부 토큰
 
-`X-Internal-Token`은 Gateway→업무 서비스의 별도 계약이다. 별도 HMAC 키로 sub·accountId·새 jti·iat·exp를 발급하며 TTL 기본값은 60초다. 2026-12-04 사용자 승인으로 `iss=gateway`와 단일 `aud=대상 서비스명`을 공통 필수 클레임으로 추가한다. 대상은 Gateway가 실제 선택한 `lb://서비스명` 라우트에서 얻으며 외부 Host·신원 헤더나 경로 접두사에서 추측하지 않는다. 보호 요청에서 대상 서비스를 확인할 수 없으면 내부 토큰을 발급하지 않고 503으로 차단한다.
+**기준: Gateway의 현재 구현과 사용자 승인 사항.** Auth·Gateway가 정의한 공통 인증 계약에 업무 서비스가 맞춘다. Media의 기존 검증 구현에 맞추려고 Gateway의 키 해석·알고리즘·TTL을 바꾸지 않는다. 이 절이 Gateway→업무 서비스 내부 토큰의 단일 계약이며 Auth가 발급하는 RS256 Access Token, BFF 전용 비밀값, 향후 Gateway–Auth 전용 비밀값과 구분한다.
 
-수신 서비스는 서명·만료·`iss=gateway`·자신의 서비스명과 일치하는 aud·sub/accountId와 `X-Account-Id`의 일치를 검증해야 한다. 다른 서비스용 토큰은 거부한다. 이번 변경은 기존 키의 UTF-8 해석·HMAC 서명 선택·TTL을 보존하며, Media의 Base64 키 해석·HS256 고정·60초 이하 수명 요구와의 정합성은 별도로 맞춘다. Auth가 발급하는 RS256 Access Token과 향후 Gateway–Auth 전용 비밀값 계약을 혼용하지 않는다.
+#### 전달 헤더와 발급 설정
 
-업무 서비스의 실제 내부 토큰 검증·사용자 ID 일치 확인·직접 접근 제한과 `Authorization` 소비 코드를 확인한다. 내부 jti를 Auth 토큰 폐기 키로 대체하지 않는다.
+| 항목 | 공통 규격 |
+| --- | --- |
+| 사용자 ID | 검증한 Auth JWT의 sub 문자열을 `X-Account-Id` 하나로 전달한다. 현재 Auth 발급값은 account.uuid다. |
+| 내부 토큰 | `X-Internal-Token` 하나에 서명한 compact JWT를 전달한다. Bearer 접두사를 붙이지 않는다. |
+| 외부 입력 | 외부 `X-Account-Id`·`X-Internal-Token`은 중복을 포함해 제거한 뒤 Gateway 값으로 재설정한다. 공개 요청에서는 두 헤더를 제거하며 내부 토큰을 발급하지 않는다. |
+| 키 설정 | Gateway의 `gateway.auth.internal-token-secret`, 배포 환경변수 `GATEWAY_INTERNAL_TOKEN_SECRET`을 사용한다. 수신 서비스도 동일한 키 바이트로 검증한다. 실제 비밀값은 승인된 서버 설정으로 주입하고 문서·이슈·로그에 기록하지 않는다. |
+| 키 해석 | 설정 문자열을 그대로 UTF-8 바이트로 변환한다. Base64 디코딩이나 trim을 하지 않는다. Base64처럼 보이는 문자열도 문자열 자체의 UTF-8 바이트를 사용한다. |
+| 키 길이 | UTF-8 변환 후 최소 32바이트다. 글자 수가 아닌 바이트 수이며 길이만으로 난수 품질을 보장하지 않는다. 안전하게 생성한 전용 비밀값을 사용한다. |
+| TTL | `gateway.auth.internal-token-ttl`의 기본값과 현재 운영 기준은 60초다. 현재 설정 검증 범위는 양수·최대 5분(300초)이며 null이면 60초를 사용한다. JWT 시각은 초 단위이고 소수초 설정은 별도로 제한하지 않으므로 운영 인계 값은 현재의 60초를 유지한다. 임의로 수명을 늘리지 않는다. |
+| 대상 결정 | Gateway가 실제 선택한 `lb://서비스명` 라우트의 서비스명을 사용한다. 외부 Host·헤더·경로 접두사로 추측하지 않는다. 보호 요청에서 대상을 확인할 수 없으면 발급·전달 전에 503으로 차단한다. |
+| Authorization | 기존 Auth Access Token 전달을 유지한다. 내부 HMAC 토큰과 혼용하지 않으며 각 서비스의 실제 소비 코드를 확인한다. |
+
+#### 서명 알고리즘
+
+현재 구현은 `Keys.hmacShaKeyFor(UTF-8 바이트)`와 JJWT 0.12.6의 `signWith(key)`를 사용한다. 키 길이에 따른 발급 알고리즘은 다음과 같으며 HS256으로 고정하지 않는다.
+
+| UTF-8 키 바이트 수 | 발급 알고리즘 |
+| --- | --- |
+| 32 미만 | 설정 오류로 기동 거부 |
+| 32 이상 48 미만 | HS256 |
+| 48 이상 64 미만 | HS384 |
+| 64 이상 | HS512 |
+
+수신 서비스는 동일한 키 해석과 위 선택 규칙에 맞춰 서명을 검증한다. JWT 헤더가 제시한 알고리즘만 믿고 허용 범위를 넓히거나 임의의 키·키 URL을 선택하지 않는다. none·RS256 등 이 내부 계약 밖의 알고리즘은 허용하지 않는다. 키 또는 JWT 라이브러리를 변경할 때는 발급 알고리즘과 수신 검증의 호환성을 다시 확인한다.
+
+#### 필수 클레임
+
+2026-12-04 승인으로 기존 사용자 식별·시간 클레임에 발급자·서비스별 대상을 추가했다.
+
+| 클레임 | 발급값·의미 |
+| --- | --- |
+| iss | 고정 문자열 `gateway` |
+| aud | 실제 대상 서비스 하나를 담은 배열. 예: `["media-service"]`. 서비스명은 위 서버별 라우팅 표의 전달 대상과 일치한다. |
+| sub | 검증된 Auth 사용자 ID 문자열 |
+| accountId | sub와 같은 사용자 ID 문자열 |
+| jti | 내부 토큰 발급마다 새로 생성한 UUID |
+| iat | Gateway가 발급한 UTC 시각, JWT NumericDate(Unix 초) |
+| exp | iat에 설정 TTL을 더한 만료 시각, JWT NumericDate(Unix 초) |
+
+Auth가 현재 발급하지 않는 type·loginId·sid를 내부 토큰의 필수 조건으로 추가하지 않는다. 내부 jti는 Auth Access Token 폐기 키나 Auth/BFF 세션 ID를 대체하지 않는다.
+
+#### 수신 서비스 검증과 인수 기준
+
+- 외부가 보낸 사용자 ID를 그대로 신뢰하지 않는다. 허용된 호출 경로와 네트워크 접근 제한을 확인한다.
+- 두 신원 헤더가 각각 하나인지 확인하고, 동일한 키 해석·알고리즘으로 서명을 검증한다.
+- 필수 클레임, `iss=gateway`, 자신의 서비스 하나와 일치하는 aud, 만료와 올바른 시간 순서를 검증한다. 현재 기본 발급 수명 60초와 설정상 최대 300초를 구분하며 허용된 발급 범위를 수신 측 임의의 상한으로 축소하지 않는다.
+- sub·accountId·`X-Account-Id`가 같은 사용자 ID인지 검증한다. 다른 서비스용 토큰·위조/만료 토큰·누락/중복 헤더·신원 불일치를 거부한다.
+- 인증된 사용자 ID를 실제 업무 인가에 사용한다. 로그인 여부만으로 리소스 소유권을 허용하지 않는다.
+- 정상 발급 토큰 수용과 위 거부 조건을 테스트한다. 실제 업무 서비스 수신 검증과 직접 접근 제한을 확인하기 전에는 Gateway의 발급·전달 테스트만으로 전체 연동 완료를 선언하지 않는다.
+
+#### Media에 전달할 차이
+
+아래는 2026-12-03에 확인한 Media dev `ea5c49d`와의 비교다. Media 코드·설정은 수정하지 않으며 담당자에게 이 공통 계약에 맞춘 반영을 요청한다.
+
+| 항목 | Gateway 공통 계약 | 확인한 Media 요구와의 차이 |
+| --- | --- | --- |
+| 키 해석 | 문자열 그대로 UTF-8, 최소 32바이트 | Base64 디코딩한 정확히 32바이트를 요구하므로 수정 요청 대상 |
+| 알고리즘 | 키 길이에 따라 HS256·HS384·HS512 | HS256만 허용하므로 수정 요청 대상 |
+| TTL | 기본 60초, 설정상 최대 300초 | 기본 60초는 일치한다. Media의 최대 60초 제한은 공통 허용 범위와 다르므로 수정 요청 대상 |
+| iss·aud | gateway·대상 서비스 하나 | Gateway의 승인된 클레임 추가로 Media의 기존 발급자·대상 요구와 일치 |
+| 사용자 ID | sub·accountId·X-Account-Id 일치 | 기존 Media의 일치 검사를 유지 |
+
+구현 근거는 [키·TTL 검증](../src/main/java/com/example/gateway/config/GatewayAuthenticationConfiguration.java), [토큰 발급](../src/main/java/com/example/gateway/adapter/out/jwt/HmacInternalTokenIssuer.java), [라우트·헤더 처리](../src/main/java/com/example/gateway/adapter/in/web/AccessIdentityGatewayFilter.java)다. Media의 실제 반영·배포·수신 호환성은 별도 확인한다.
 
 ### 로그인과 IP 전달
 
