@@ -54,6 +54,27 @@ function Get-LoginAuth {
     return Read-HttpsContainer $ids[0]
 }
 
+function Get-LoginRedis {
+    param($AuthEnvironment)
+    $hostName = if ($AuthEnvironment.SPRING_DATA_REDIS_HOST) { $AuthEnvironment.SPRING_DATA_REDIS_HOST } else { $AuthEnvironment.REDIS_HOST }
+    $port = if ($AuthEnvironment.SPRING_DATA_REDIS_PORT) { $AuthEnvironment.SPRING_DATA_REDIS_PORT } elseif (
+        $AuthEnvironment.REDIS_PORT) { $AuthEnvironment.REDIS_PORT } else { '6379' }
+    Assert-LoginCheck ($port -match '^\d{1,5}$' -and [int]$port -ge 1 -and [int]$port -le 65535 -and
+        (-not $AuthEnvironment.SPRING_DATA_REDIS_DATABASE -or $AuthEnvironment.SPRING_DATA_REDIS_DATABASE -eq '0') -and
+        -not $AuthEnvironment.SPRING_DATA_REDIS_URL) 'redis-database-boundary'
+    $ids = @(Invoke-HttpsDocker @('ps', '--quiet'))
+    $matches = @($ids | ForEach-Object { Read-HttpsContainer $_ } | Where-Object {
+        if ($_.Config.Image -notmatch '(^|/)redis(:|@)' -or -not $_.State.Running) { return $false }
+        $sameNetwork = $hostName -in $_.NetworkSettings.Networks.$networkName.Aliases -and $port -eq '6379'
+        $published = @($_.NetworkSettings.Ports.'6379/tcp' | Where-Object {
+            $_.HostPort -eq $port -and $_.HostIp -in @('0.0.0.0', '::', '192.168.10.137') })
+        return $sameNetwork -or ($hostName -eq '192.168.10.137' -and $published.Count -gt 0 -and
+            @(Get-NetIPAddress -IPAddress $hostName -ErrorAction Stop).Count -gt 0)
+    })
+    Assert-LoginCheck ($matches.Count -eq 1) 'redis-provider'
+    return $matches[0]
+}
+
 function Get-LoginShape {
     param($Container)
     return [ordered]@{ image = $Container.Image; environment = @($Container.Config.Env | Sort-Object);
@@ -202,8 +223,8 @@ function Remove-LoginRefresh {
     Assert-LoginCheck ($script:loginState.refreshHash -cmatch '^[a-f0-9]{64}$' -and
         $script:loginState.uuid -cmatch '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') 'refresh-owner'
     $redis = Read-HttpsContainer $script:loginState.redisId
-    Assert-LoginCheck ($redis.State.Running -and $redis.Config.Labels.'com.docker.compose.project' -ceq
-        $script:loginState.project -and $redis.Config.Image -match '(^|/)redis(:|@)') 'redis-container'
+    Assert-LoginCheck ($redis.State.Running -and $redis.Image -ceq $script:loginState.redisImage -and
+        $redis.Name -ceq $script:loginState.redisName) 'redis-container'
     $key = 'auth:login:refresh:' + $script:loginState.refreshHash
     $lua = "local v=redis.call('GET',KEYS[1]); if not v then return 0 end; if v~=ARGV[1] then return -1 end; return redis.call('DEL',KEYS[1])"
     # A single EVAL compares the owner and removes only the record issued by this run.
@@ -259,33 +280,28 @@ function Invoke-G28Login {
         $env:DEV_COMPOSE_DIR -ceq 'C:\Users\G28\Desktop\docker-compose') 'runner'
     Assert-LoginPath
     if ($ActionName -eq 'Recover') { Remove-LoginResources; return @{ recovered = $true } }
+    $script:loginStage = 'account-context'
     $context = Get-AccountContext
     $auth = $context.auth
     $authEnv = Get-LoginEnvironment $auth
     $account = Get-Content -LiteralPath $accountFile -Raw -Encoding UTF8 | ConvertFrom-Json
     Assert-AccountState $account $context
     Assert-LoginCheck ($account.created -and $account.signupAttempted) 'created-account'
+    $script:loginStage = 'original-gateway'
     $ids = @(Invoke-HttpsDocker @('compose', '-f', (Join-Path $env:DEV_COMPOSE_DIR 'docker-compose.yml'),
         'ps', '--quiet', 'gateway'))
     Assert-LoginCheck ($ids.Count -eq 1) 'original-gateway'
     $original = Read-HttpsContainer $ids[0]
     Assert-HttpsSource $original
-    $redisIds = @(Invoke-HttpsDocker @('compose', '-f', (Join-Path $env:DEV_COMPOSE_DIR 'docker-compose.yml'),
-        'ps', '--quiet', 'redis'))
-    Assert-LoginCheck ($redisIds.Count -eq 1) 'redis-service'
-    $redis = Read-HttpsContainer $redisIds[0]
-    Assert-LoginCheck ($redis.Config.Image -match '(^|/)redis(:|@)' -and $redis.State.Running) 'redis-image'
+    $script:loginStage = 'redis-provider'
+    $redis = Get-LoginRedis $authEnv
     $redisEnv = Get-LoginEnvironment $redis
     Assert-LoginCheck (-not $authEnv.SPRING_DATA_REDIS_PASSWORD -and -not $authEnv.REDIS_PASSWORD -and
         -not $redisEnv.REDIS_PASSWORD) 'redis-auth-precondition'
-    $redisHost = if ($authEnv.SPRING_DATA_REDIS_HOST) { $authEnv.SPRING_DATA_REDIS_HOST } else { $authEnv.REDIS_HOST }
-    Assert-LoginCheck ($redisHost -in $redis.NetworkSettings.Networks.$networkName.Aliases -and
-        (-not $authEnv.SPRING_DATA_REDIS_PORT -or $authEnv.SPRING_DATA_REDIS_PORT -eq '6379') -and
-        (-not $authEnv.REDIS_PORT -or $authEnv.REDIS_PORT -eq '6379') -and
-        (-not $authEnv.SPRING_DATA_REDIS_DATABASE -or $authEnv.SPRING_DATA_REDIS_DATABASE -eq '0') -and
-        -not $authEnv.SPRING_DATA_REDIS_URL) 'redis-database-boundary'
+    $script:loginStage = 'redis-ping'
     $ping = @(Invoke-HttpsDocker @('exec', $redis.Id, 'redis-cli', 'PING'))
     Assert-LoginCheck ($ping.Count -eq 1 -and $ping[0] -eq 'PONG') 'redis-cleanup-ready'
+    $script:loginStage = 'compose-read'
     $composeFile = Join-Path $env:DEV_COMPOSE_DIR 'docker-compose.yml'
     $compose = ((Invoke-HttpsDocker @('compose', '--project-directory', $env:DEV_COMPOSE_DIR, '-f',
         $composeFile, 'config', '--format', 'json')) -join "`n") | ConvertFrom-Json
@@ -316,9 +332,10 @@ function Invoke-G28Login {
     $script:loginState = [pscustomobject]@{ owner = [guid]::NewGuid().ToString('N'); authImage = $auth.Image;
         authEnvironment = [pscustomobject]$authEnv; authShape = (Get-LoginShape $auth); authTouched = $false;
         project = $auth.Config.Labels.'com.docker.compose.project'; composeHash = (Get-FileHash $composeFile).Hash;
-        originalGatewayId = $original.Id; redisId = $redis.Id; uuid = $account.uuid; refreshHash = $null; gatewayPeer = $null }
+        originalGatewayId = $original.Id; redisId = $redis.Id; redisImage = $redis.Image; redisName = $redis.Name;
+        uuid = $account.uuid; refreshHash = $null; gatewayPeer = $null }
     Save-LoginState
-    $stage = 'private-resources'
+    $script:loginStage = 'private-resources'
     try {
         & javac --release 17 -d $loginDirectory "$PSScriptRoot\Auth17Probe.java" 2>&1 | Out-Null
         Assert-LoginCheck ($LASTEXITCODE -eq 0) 'probe-compile'
@@ -369,7 +386,7 @@ function Invoke-G28Login {
         $gateway = Read-HttpsContainer $containerName
         $loginState.gatewayPeer = $gateway.NetworkSettings.Networks.$networkName.IPAddress
         Save-LoginState
-        $stage = 'trust-before-login'
+        $script:loginStage = 'trust-before-login'
         $healthy = $false
         for ($attempt = 0; $attempt -lt 35; $attempt++) {
             try { $healthy = (Invoke-LoginRequest '/actuator/health').status -eq 200 } catch { }
@@ -390,11 +407,11 @@ function Invoke-G28Login {
         $untrusted = Invoke-LoginRequest $loginPath $goodHeaders @{ loginId = 'invalid'; password = 'invalid' } -Caller $untrustedName
         Assert-LoginCheck ($untrusted.status -eq 403) 'untrusted-peer'
         Assert-HttpsAuthDisabled
-        $stage = 'auth-enable'
+        $script:loginStage = 'auth-enable'
         $loginState.authTouched = $true
         Save-LoginState
         Set-LoginAuth $true
-        $stage = 'jwks'
+        $script:loginStage = 'jwks'
         $jwksResponse = $null
         for ($attempt = 0; $attempt -lt 40; $attempt++) {
             try { $jwksResponse = Invoke-LoginRequest '/.well-known/jwks.json' -PlainAuth } catch { }
@@ -402,7 +419,7 @@ function Invoke-G28Login {
         }
         Assert-LoginCheck ($jwksResponse -and $jwksResponse.status -eq 200) 'jwks-ready'
         $jwks = $jwksResponse.body | ConvertFrom-Json
-        $stage = 'login'
+        $script:loginStage = 'login'
         $wrong = $null
         for ($attempt = 0; $attempt -lt 8; $attempt++) {
             $wrong = Invoke-LoginRequest $loginPath $goodHeaders @{ loginId = $account.loginId; password = 'WrongAuth17Password' }
@@ -421,12 +438,12 @@ function Invoke-G28Login {
         $issuer = if ($authEnv.AUTH_LOGIN_JWT_ISSUER) { $authEnv.AUTH_LOGIN_JWT_ISSUER } else { 'https://auth.dev.example.invalid' }
         $audience = if ($authEnv.AUTH_LOGIN_JWT_AUDIENCE) { $authEnv.AUTH_LOGIN_JWT_AUDIENCE } else { 'gateway-dev' }
         Assert-LoginAccessToken $tokens.accessToken $jwks $account.uuid $issuer $audience
-        $stage = 'rate-limit'
+        $script:loginStage = 'rate-limit'
         for ($attempt = 0; $attempt -lt 4; $attempt++) {
             $limited = Invoke-LoginRequest $loginPath @("X-BFF-Internal-Key: $bffKey", 'X-Client-IP: 198.51.100.18') @{ loginId = $account.loginId; password = 'WrongAuth17Password' }
             Assert-LoginCheck ($limited.status -eq $(if ($attempt -lt 3) { 401 } else { 429 })) 'login-rate-limit'
         }
-        $stage = 'identity-forwarding'
+        $script:loginStage = 'identity-forwarding'
         Assert-LoginCheck ((Invoke-LoginRequest '/auth17-probe/api/check').status -eq 401) 'missing-access'
         $protectedHeaders = @(('Authorization: Bearer ' + $tokens.accessToken),
             'X-Account-Id: attacker', 'X-Account-Id: duplicate', 'X-Internal-Token: attacker',
@@ -442,7 +459,7 @@ function Invoke-G28Login {
         $signature[0] = $signature[0] -bxor 1
         $tampered = $parts[0] + '.' + $parts[1] + '.' + [Convert]::ToBase64String($signature).TrimEnd('=').Replace('+','-').Replace('/','_')
         Assert-LoginCheck ((Invoke-LoginRequest '/auth17-probe/api/check' @("Authorization: Bearer $tampered")).status -eq 401) 'tampered-access'
-        $stage = 'verified'
+        $script:loginStage = 'verified'
     } finally {
         Remove-LoginResources
     }
@@ -456,7 +473,8 @@ if ($MyInvocation.InvocationName -ne '.') {
     try { Invoke-G28Login $Operation | ConvertTo-Json -Depth 4 }
     catch {
         $check = if ($script:loginFailedCheck -cmatch '^[a-z0-9-]+$') { $script:loginFailedCheck } else { 'protected-error' }
-        @{ operation = $Operation; succeeded = $false; check = $check; sourceLine = $_.InvocationInfo.ScriptLineNumber } | ConvertTo-Json
+        @{ operation = $Operation; succeeded = $false; check = $check; stage = $script:loginStage;
+            sourceLine = $_.InvocationInfo.ScriptLineNumber } | ConvertTo-Json
         Write-Error 'G28 로그인 검증이 실패했습니다. 비밀값 보호를 위해 원문은 출력하지 않습니다.'; exit 1
     }
 }

@@ -73,6 +73,17 @@ Assert-LoginCheck (($capturedArguments -join ' ') -notmatch 'TEST_ONLY' -and $ca
     $capturedInput -match 'cacert' -and $capturedInput -notmatch 'insecure') 'stdin-tls'
 Assert-LoginRejected { Invoke-LoginRequest '/test' @("X-Injected: value`r`nOther: bad") }
 
+$script:testRedis = @{ Id = ('b' * 64); Config = @{ Image = 'redis:8' }; State = @{ Running = $true };
+    NetworkSettings = @{ Networks = @{ 'docker-compose_default' = @{ Aliases = @('redis-auth') } };
+        Ports = @{ '6379/tcp' = @(@{ HostIp = '0.0.0.0'; HostPort = '6380' }) } } }
+function Invoke-HttpsDocker { param($Arguments) return @($script:testRedis.Id) }
+function Read-HttpsContainer { param($Id) return $script:testRedis }
+function Get-NetIPAddress { param($IPAddress, $ErrorAction) return @{ IPAddress = $IPAddress } }
+Assert-LoginCheck ((Get-LoginRedis @{ REDIS_HOST = 'redis-auth' }).Id -eq $testRedis.Id) 'redis-alias'
+Assert-LoginCheck ((Get-LoginRedis @{ REDIS_HOST = '192.168.10.137'; REDIS_PORT = '6380' }).Id -eq $testRedis.Id) 'redis-g28-published'
+Assert-LoginRejected { Get-LoginRedis @{ REDIS_HOST = 'outside.invalid' } }
+Assert-LoginRejected { Get-LoginRedis @{ REDIS_HOST = 'redis-auth'; SPRING_DATA_REDIS_DATABASE = '1' } }
+
 $script:authContainer = [pscustomobject]@{ Image = 'sha256:test'; Config = @{ Env = @('AUTH_LOGIN_JWT_ENABLED=false',
     'AUTH_LOGIN_TRUSTED_PEERS=', 'OTHER=TEST_ONLY_CANARY'); Labels = @{ 'com.docker.compose.project' = 'test' } };
     Mounts = @(); HostConfig = @{ PortBindings = @{} }; NetworkSettings = @{ Networks = @{ test = @{} } } }
