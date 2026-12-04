@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 $previousRunner = $env:RUNNER_NAME
 $previousDirectory = $env:DEV_COMPOSE_DIR
 $previousNativeExit = $global:LASTEXITCODE
+$previousSignupCode = $env:GATEWAY17_SIGNUP_CODE
 $canary = 'TEST_ONLY_SECRET_MUST_NOT_APPEAR'
 function Assert-AccountCheck { param($Condition) if (-not $Condition) { throw '계정 안전장치 자체검사 실패' } }
 function Assert-AccountRejected {
@@ -128,9 +129,33 @@ try {
     $accountDirectory = 'C:\outside'
     Assert-AccountRejected { Assert-AccountPath }
     $accountDirectory = $savedDirectory
+    $script:signupContext = $context
+    $script:signupLoginId = 'gw17' + ('1' * 16)
+    $script:signupStateJson = @{ owner = ('1' * 32); loginId = $signupLoginId; email = 'test@example.invalid';
+        password = ('x' * 32); databaseId = $database.Id; schema = 'svc_identity'; uuid = $null;
+        signupAttempted = $false; created = $false } | ConvertTo-Json
+    $script:signupBody = $null
+    function Get-AccountContext { return $script:signupContext }
+    function Get-Content { param($LiteralPath, [switch]$Raw) return $script:signupStateJson }
+    function Set-Content { param($LiteralPath, $Encoding, [Parameter(ValueFromPipeline)]$Value) process { } }
+    function Invoke-AccountApi {
+        param($Context, $Endpoint, $Body)
+        if ($Endpoint -eq 'caregiver') {
+            $script:signupBody = $Body
+            return @{ status = 201; body = @{ data = @{ loginId = $script:signupLoginId;
+                uuid = '11111111-1111-1111-1111-111111111111' } } }
+        }
+        return @{ status = 200; body = @{ data = @{ emailVerificationProof = ('a' * 43) } } }
+    }
+    $env:GATEWAY17_SIGNUP_CODE = '123456'
+    $signup = Invoke-G28Account 'Signup'
+    Assert-AccountCheck ($signup.created -and $signup.status -eq 201)
+    Assert-AccountCheck ($signupBody.nickname -cmatch '^[A-Za-z0-9가-힣]{2,10}$' -and
+        $signupBody.loginId.Length -eq 20 -and $signupBody.nickname -cne $signupBody.loginId)
     Write-Output 'PASS: local DB boundary, ownership, SQL escaping, stdin-only secrets, API allowlist and path guards (no mail or account created)'
 } finally {
     $env:RUNNER_NAME = $previousRunner
     $env:DEV_COMPOSE_DIR = $previousDirectory
+    $env:GATEWAY17_SIGNUP_CODE = $previousSignupCode
     $global:LASTEXITCODE = if ($null -eq $previousNativeExit) { 0 } else { $previousNativeExit }
 }

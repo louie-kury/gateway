@@ -296,7 +296,7 @@ function Invoke-G28Account {
     $state | ConvertTo-Json | Set-Content -LiteralPath $accountFile -Encoding UTF8
     try {
         $response = Invoke-AccountApi $context 'caregiver' @{ loginId = $state.loginId; name = 'GatewayTest';
-            nickname = $state.loginId; password = $state.password; phoneNumber = '01000000000'; gender = 'UNKNOWN';
+            nickname = $state.loginId.Substring(0, 10); password = $state.password; phoneNumber = '01000000000'; gender = 'UNKNOWN';
             birthDate = '1990-01-01'; address = 'Gateway authentication verification'; termsAgreed = $true;
             email = $state.email; emailVerificationProof = $proof }
         if ($response.status -ne 201 -or $response.body.data.uuid -notmatch '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' -or
