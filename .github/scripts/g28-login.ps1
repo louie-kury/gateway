@@ -1,4 +1,4 @@
-param([ValidateSet('Inspect', 'Run', 'Recover')][string]$Operation = 'Inspect')
+﻿param([ValidateSet('Inspect', 'Run', 'Recover')][string]$Operation = 'Inspect')
 
 $ErrorActionPreference = 'Stop'
 $requestedLoginOperation = $Operation
