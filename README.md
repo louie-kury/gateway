@@ -2,7 +2,7 @@
 
 통과 순서는 [게이트웨이 동작](../docs/architecture/gateway-flow.md)에 정리했다.
 
-Swagger UI는 t3large Compose에서 `http://localhost:8080/swagger-ui/index.html`로 연다. Eureka에 등록된 서비스의 문서는 Gateway에서 `GET /{서비스명}/api/docs`, 서비스에서 `GET /api/docs`로 조회한다. 예를 들어 `GET /board-service/api/docs`는 게시판 명세를 반환하고, Swagger UI에서 실행하는 요청에는 `/board-service` 접두사가 붙는다. 문서 조회와 `/swagger-ui/**`, `/actuator/health`는 로그인 없이 열린다.
+Swagger UI는 t3large Compose에서 `http://localhost:8080/swagger-ui/index.html`로 연다. Eureka에 등록된 서비스의 문서는 Gateway에서 `GET /{서비스명}/api/docs`, 서비스에서 `GET /api/docs`로 조회한다. 예를 들어 `GET /board-service/api/docs`는 게시판 명세를 반환하고, Swagger UI에서 실행하는 요청에는 `/board-service` 접두사가 붙는다. 각 문서의 인증은 `accessToken` 하나로 맞추고, Authorize에 넣은 값은 다른 서비스로 바꿔도 유지된다. 인증이 필요한 API를 실행하면 그 토큰이 `Authorization`으로 전달된다. 문서 조회와 `/swagger-ui/**`, `/actuator/health`는 로그인 없이 열린다.
 
 업무 API의 외부 경로는 `/{서비스명}/api/...`이며 로컬 Gateway 주소는 `http://localhost:8080`이다. 예를 들어 `GET /board-service/api/boards`는 `lb://board-service`의 `GET /api/boards`로 전달한다. 모든 업무 서비스에서 첫 번째 서비스명만 제거한다. 인증 요청 `POST /auth-service/api/auth/login`은 컨트롤러의 `POST /api/auth/login`으로 전달한다. Eureka 관리 화면은 `http://localhost:8761`이다.
 

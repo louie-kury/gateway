@@ -47,6 +47,7 @@ public class SwaggerUiConfiguration {
 				          SwaggerUIBundle.plugins.DownloadUrl
 				        ],
 				        layout: 'StandaloneLayout',
+				        persistAuthorization: true,
 				        validatorUrl: null
 				      };
 
@@ -70,6 +71,7 @@ public class SwaggerUiConfiguration {
 				          SwaggerUIBundle.plugins.DownloadUrl
 				        ],
 				        layout: 'StandaloneLayout',
+				        persistAuthorization: true,
 				        validatorUrl: null,
 				        spec: {
 				          openapi: '3.0.0',
