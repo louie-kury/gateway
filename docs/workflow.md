@@ -50,3 +50,34 @@ Set-Location -LiteralPath 'C:\Users\G24\Desktop\dev\gateway'
 Auth 설정 변경은 해당 저장소 지침과 별도 승인을 따른다. 검증 전 임시 계정·발급 토큰·접근 정리와 설정 복구 절차를 정하고, [배포 서버 검사](requirements.md#배포-서버-g28)로 연동을 확인한다.
 
 G28 관리 접속이 없을 때는 `inspect-dev.yml`의 읽기 전용 점검을 사용한다. #17 작업 브랜치에서 이 워크플로나 점검 스크립트를 push하면 기존 G28 실행기가 이미지 digest·네트워크·공개 설정과 비밀값의 준비 여부만 출력한다. 실행기 이름과 Compose 경로를 제한하며 컨테이너 재시작·이미지 갱신·로그인 활성화는 하지 않는다. 이 결과는 TLS 경로나 실제 로그인·업무 연동 검증을 대신하지 않는다. 내 PC에서는 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .github/scripts/inspect-dev.tests.ps1`로 비밀값 비노출과 실행기 제한을 검사한다.
+
+## G28 임시 HTTPS Gateway
+
+`g28-https.ps1`은 #17의 별도 승인된 검증 경로를 준비한다. 현재는 스크립트 작성·자체검사 단계이며 **G28 실제 실행은 별도 승인 후** 수행한다. Auth 활성화·계정 생성·BFF 신뢰 설정은 이 스크립트의 범위가 아니다.
+
+- `Prepare`: 현재 G28 Gateway의 승인 이미지 `sha256:e1341721139882f1b8fa63d7dcd5fd167cda80f2460a272ebf07ef1201a0ef84`만 재사용한다. 이미지·실행 상태·네트워크가 다르거나 기존 임시 자원이 있으면 중단한다. 이미지를 새로 빌드하거나 pull하지 않는다.
+- 임시 컨테이너는 `gateway-auth17-https`, 호스트 주소는 `https://localhost:18443`이다. Docker 포트는 IPv4 루프백에만 게시한다. 같은 호스트의 프로세스는 접속할 수 있으므로 이 주소만으로 호출자를 신뢰하지 않는다. Eureka 등록과 BFF 로그인 설정은 비활성 상태로 고정한다.
+- 파일은 `C:\Users\G28\AppData\Local\Temp\gateway-auth17-https`의 `server.pfx`, `state.json`, 생성 중의 `container.env`에 한정한다. 현재 실행 사용자와 SYSTEM만 접근하도록 ACL을 설정하고, 비밀값이 들어 있는 env 파일은 컨테이너 생성 직후 삭제한다. 기존 내부 토큰 키 등 필요한 설정만 메모리에서 복사하며 출력하지 않는다.
+- 인증서는 유효기간 4시간의 localhost 전용 인증서다. CurrentUser\My에서 생성·내보낸 뒤 개인키와 함께 저장소에서 제거한다. 신뢰 루트 저장소는 수정하지 않는다. 요청별 콜백이 SHA-256 인증서 pin·호스트명·유효기간을 검사하고 다른 pin 거부도 확인한다. 시스템 전역 인증서 검증 생략은 사용하지 않는다.
+- `Verify`: 소유 기록·이미지·포트·Eureka/BFF 차단 설정과 HTTPS health를 다시 확인한다. 계정 로그인이나 보호 API 성공을 검증하는 명령은 아니다.
+- `Prepare`와 `Cleanup`은 Auth가 실행 중이고 `AUTH_LOGIN_JWT_ENABLED=false`가 명시돼 있어야 한다. 후속 로그인 검증에서 Auth를 활성화했다면 먼저 Auth 설정을 복구하고 이 작업을 수행한다. 임시 피어 IP가 다른 컨테이너에 재사용되는 동안 로그인 신뢰 설정이 남지 않게 하기 위한 순서다.
+- `Cleanup`: 소유 라벨과 기록이 일치하는 임시 컨테이너·인증서·승인된 파일만 정리한다. 링크·알 수 없는 파일·소유 불일치가 있으면 삭제하지 않는다. 원래 Gateway·Auth·Compose·Media·EC2는 변경하지 않는다. 정상 완료한 정리는 재실행할 수 있다.
+- `Prepare` 실패 시 자동 정리를 시도한다. 강제 종료·Docker/파일 접근 실패로 정리가 남을 수 있으므로 실패 여부와 무관하게 `Cleanup` 결과를 확인한다. 임시 환경을 보존할 경우에도 인증서 만료 전후에 정리한다. 소유 기록이 없거나 손상됐으면 자동 삭제하지 않고 수동 확인한다.
+
+**내 PC G24** 저장소 루트에서 자원 생성 없는 자체검사를 실행한다.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .github/scripts/g28-https.tests.ps1
+```
+
+`g28-https.yml`의 push/PR 실행은 자체검사만 수행한다. 수동 실행은 별도 실행 승인을 받은 뒤 action과 `execution_approved`를 명시해야 한다. GitHub의 workflow_dispatch는 기본 브랜치에 워크플로 파일이 있어야 사용할 수 있으므로 이 작업만을 위해 main 반영이나 EC2 배포를 진행하지 않는다.
+
+수동 워크플로를 사용할 수 없으면 **배포 서버 G28**에서 승인된 커밋이 체크아웃된 Gateway 실행기 작업 디렉터리(`C:\Users\G28\Desktop\actions-runner\_work\gateway\gateway`)를 확인한 뒤 아래처럼 실행할 수 있다. 소스의 신뢰성과 G28 상위 경로·배포 지침도 먼저 확인한다. `RUNNER_NAME=G28`, `DEV_COMPOSE_DIR=C:\Users\G28\Desktop\docker-compose`는 실제 G28 환경에서만 설정하며 기존 값은 작업 후 복구한다. 다음은 실행 승인 전에는 실행하지 않는다.
+
+```powershell
+.\.github\scripts\g28-https.ps1 -Action Prepare
+.\.github\scripts\g28-https.ps1 -Action Verify
+.\.github\scripts\g28-https.ps1 -Action Cleanup
+```
+
+기존 Gateway를 바꾸지 않으므로 서비스 설정 롤백 대신 임시 자원 정리로 복구한다. 남은 컨테이너가 없고 해당 임시 디렉터리·인증서가 정리됐는지 확인한 후, 별도로 기존 Gateway의 이미지·기동·공개 경로가 유지되는지 점검한다.

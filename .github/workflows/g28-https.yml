@@ -1,0 +1,65 @@
+name: G28 임시 HTTPS 준비
+
+on:
+  push:
+    branches: [feat/17-auth-jwks-validation]
+    paths:
+      - .github/scripts/g28-https.ps1
+      - .github/scripts/g28-https.tests.ps1
+      - .github/workflows/g28-https.yml
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/scripts/g28-https.ps1
+      - .github/scripts/g28-https.tests.ps1
+      - .github/workflows/g28-https.yml
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [Verify, Prepare, Cleanup]
+        default: Verify
+      execution_approved:
+        description: 해당 G28 작업의 별도 실행 승인을 받은 경우에만 선택
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compose-deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  verify-script:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 자원 생성 없는 자체검사
+        shell: powershell
+        run: .\.github\scripts\g28-https.tests.ps1
+      - name: G28 상위 경로와 배포 지침 확인
+        shell: powershell
+        run: |
+          if ($env:RUNNER_NAME -ne 'G28') { throw 'G28 실행기가 아닙니다.' }
+          foreach ($path in @('C:\AGENTS.md', 'C:\Users\AGENTS.md', 'C:\Users\G28\AGENTS.md',
+              'C:\Users\G28\AppData\AGENTS.md', 'C:\Users\G28\AppData\Local\AGENTS.md',
+              'C:\Users\G28\AppData\Local\Temp\AGENTS.md', 'C:\Users\G28\Desktop\AGENTS.md',
+              'C:\Users\G28\Desktop\docker-compose\AGENTS.md')) {
+              if (Test-Path -LiteralPath $path) {
+                  Write-Output "Instructions: $path"
+                  Get-Content -LiteralPath $path -Encoding UTF8
+              } else { Write-Output "No instructions: $path" }
+          }
+      - name: 별도 승인된 작업만 실행
+        if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true
+        shell: powershell
+        env:
+          DEV_COMPOSE_DIR: ${{ vars.DEV_COMPOSE_DIR }}
+          HTTPS_ACTION: ${{ inputs.action }}
+        run: .\.github\scripts\g28-https.ps1 -Action $env:HTTPS_ACTION
