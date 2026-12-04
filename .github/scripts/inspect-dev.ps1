@@ -60,10 +60,40 @@ foreach ($id in $ids) {
     }
 }
 if ($report.Count -eq 0) { throw '승인된 서비스 컨테이너가 없습니다.' }
+$tlsReadiness = [ordered]@{
+    tools = [ordered]@{}
+    candidatePorts = @(443, 8443, 18443)
+    listenerQuerySucceeded = $false
+    listeners = @()
+    iisState = 'not-found-or-unavailable'
+    dockerProxies = @()
+}
+foreach ($tool in @('New-SelfSignedCertificate', 'Export-PfxCertificate', 'openssl', 'keytool', 'nginx', 'caddy')) {
+    $tlsReadiness.tools[$tool] = [bool](Get-Command -Name $tool -ErrorAction SilentlyContinue)
+}
+try {
+    $tlsReadiness.listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop |
+        Where-Object { $_.LocalPort -in $tlsReadiness.candidatePorts } |
+        Select-Object LocalAddress, LocalPort)
+    $tlsReadiness.listenerQuerySucceeded = $true
+} catch { }
+try {
+    $tlsReadiness.iisState = (Get-Service -Name W3SVC -ErrorAction Stop).Status.ToString()
+} catch { }
+$proxyContainers = @(& docker ps --format '{{json .}}')
+if ($LASTEXITCODE -ne 0) { throw '실행 중인 프록시 컨테이너 조회에 실패했습니다.' }
+foreach ($entry in $proxyContainers) {
+    try { $proxy = $entry | ConvertFrom-Json -ErrorAction Stop }
+    catch { throw '프록시 컨테이너 메타데이터를 해석할 수 없습니다.' }
+    if (($proxy.Image + ' ' + $proxy.Names) -match '(?i)nginx|caddy|traefik|haproxy|envoy|httpd') {
+        $tlsReadiness.dockerProxies += $proxy | Select-Object Names, Image, Ports
+    }
+}
 [ordered]@{
     timestampUtc = (Get-Date).ToUniversalTime().ToString('o')
     runner = $env:RUNNER_NAME
     inspectionOnly = $true
     tlsPathVerified = $false
+    tlsReadiness = $tlsReadiness
     containers = $report
 } | ConvertTo-Json -Depth 8
