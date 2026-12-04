@@ -81,7 +81,7 @@ function Invoke-LoginRedis {
         $AuthEnvironment.SPRING_DATA_REDIS_PASSWORD } else { $AuthEnvironment.REDIS_PASSWORD }
     $username = if ($AuthEnvironment.SPRING_DATA_REDIS_USERNAME) { $AuthEnvironment.SPRING_DATA_REDIS_USERNAME } else { $AuthEnvironment.REDIS_USERNAME }
     Assert-LoginCheck ($password -notmatch '[\r\n]' -and (-not $username -or $username -cmatch '^[A-Za-z0-9_-]+$')) 'redis-credential-shape'
-    $read = 'IFS= read -r AUTH17_REDIS64; if [ -n "$AUTH17_REDIS64" ]; then REDISCLI_AUTH=$(printf %s "$AUTH17_REDIS64" | tr -d "\r\n" | base64 -d) || exit 1; export REDISCLI_AUTH; else unset REDISCLI_AUTH; fi; exec redis-cli --no-auth-warning "$@"'
+    $read = 'IFS= read -r AUTH17_REDIS64 || exit 91; if [ -n "$AUTH17_REDIS64" ]; then REDISCLI_AUTH=$(printf %s "$AUTH17_REDIS64" | tr -d "\r\n" | base64 -d) || exit 92; export REDISCLI_AUTH; else unset REDISCLI_AUTH; fi; command -v redis-cli >/dev/null 2>&1 || exit 93; exec redis-cli --no-auth-warning "$@"'
     $cliArguments = @('exec', '-i', $Id, 'sh', '-c', $read, 'sh')
     if ($username) { $cliArguments += @('--user', $username) }
     $inputText = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$password)) + "`n"
@@ -330,6 +330,8 @@ function Invoke-G28Login {
     $script:loginStage = 'redis-provider'
     $redis = Get-LoginRedis $authEnv
     $script:loginStage = 'redis-ping'
+    $version = (Invoke-HttpsDocker @('exec', $redis.Id, 'redis-cli', '--version')) -join ' '
+    $script:loginRedisCliVersion = if ($version -match '^redis-cli [0-9]+\.[0-9]+\.[0-9]+') { $Matches[0] } else { 'unknown' }
     $ping = @(Invoke-LoginRedis $redis.Id $authEnv @('PING'))
     Assert-LoginCheck ($ping.Count -eq 1 -and $ping[0] -eq 'PONG') 'redis-cleanup-ready'
     $script:loginStage = 'compose-read'
@@ -506,7 +508,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         $check = if ($_.Exception.Message -cmatch '^Login verification check failed: ([a-z0-9-]+)\.$') { $Matches[1] } else { 'protected-error' }
         @{ operation = $Operation; succeeded = $false; check = $check; stage = $script:loginStage;
             sourceLine = $_.InvocationInfo.ScriptLineNumber; nativeExit = $script:accountNativeExit;
-            redisError = $script:accountRedisError } | ConvertTo-Json
+            redisError = $script:accountRedisError; redisCliVersion = $script:loginRedisCliVersion } | ConvertTo-Json
         Write-Error 'G28 로그인 검증이 실패했습니다. 비밀값 보호를 위해 원문은 출력하지 않습니다.'; exit 1
     }
 }
