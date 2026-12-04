@@ -32,8 +32,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  self-check:
+    name: login-self-check
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 자원 없는 자체검사
+        shell: powershell
+        run: .\.github\scripts\g28-login.tests.ps1
   login:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: self-check
+    if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true
     runs-on: [self-hosted, Windows]
     timeout-minutes: 15
     steps:
@@ -68,9 +80,6 @@ jobs:
                   elseif ($_.Exception -is [UnauthorizedAccessException]) { 'access-denied' } else { 'query-unavailable' }
               [pscustomobject]@{ securityQueryStatus = $queryStatus } | ConvertTo-Json
           }
-      - name: 자원 없는 자체검사
-        shell: powershell
-        run: .\.github\scripts\g28-login.tests.ps1
       - name: G28 배포 지침 확인
         if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true
         shell: powershell

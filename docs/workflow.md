@@ -101,7 +101,7 @@ gh workflow run 440450912 --repo louie-kury/gateway --ref feat/17-auth-jwks-vali
 
 ## G28 실제 로그인 검증
 
-`g28-login.ps1`은 #17의 승인된 격리 계정·기존 배포 이미지를 사용한다. **내 PC G24**에서 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .github/scripts/g28-login.tests.ps1`로 자원 없는 자체검사를 실행한다. push/PR도 자체검사만 실행한다. 실제 작업은 **배포 서버 G28**의 `g28-login.yml` 수동 실행에서 승인된 작업 브랜치 ref, `operation=Inspect|Run|Recover`, `execution_approved=true`로 선택한다.
+`g28-login.ps1`은 #17의 승인된 격리 계정·기존 배포 이미지를 사용한다. **내 PC G24**에서 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .github/scripts/g28-login.tests.ps1`로 자원 없는 자체검사를 실행한다. 로그인·계정·HTTPS 워크플로의 자체검사는 GitHub 호스팅 `windows-latest` 잡에서 실행한다. 배포 호스트의 self-hosted 잡은 이 검사가 성공하고 `workflow_dispatch`에서 `execution_approved=true`인 경우에만 실행한다. 실제 작업은 **배포 서버 G28**의 `g28-login.yml` 수동 실행에서 승인된 작업 브랜치 ref, `operation=Inspect|Run|Recover`로 선택한다.
 
 - `Inspect`는 Auth 로그인 비활성·생성 계정 소유·실제 Compose와 유효 환경 일치·Refresh 기록을 지울 동일 Redis DB/접속·컴파일러를 확인한다. 이 단계는 로그인과 설정을 변경하지 않는다.
 - `Run` 전에 임시 HTTPS의 `Verify`가 성공해야 한다. 만료·자원 부재는 기존 HTTPS `Cleanup` → `Prepare`로 처리한다. 로그인의 전용 BFF 비밀값은 실행 때 생성하며 테스트 호출자 컨테이너의 정확한 직접 연결 IP만 허용한다. 인증서·호스트명·유효기간을 확인하는 TLS와 잘못된 비밀값·누락/중복/잘못된 IP·미허용 피어의 403을 먼저 확인한다.
@@ -110,6 +110,7 @@ gh workflow run 440450912 --repo louie-kury/gateway --ref feat/17-auth-jwks-vali
 - 공식 로그인 200·no-store, 잘못된 비밀번호 401과 내부 JWKS 공개키의 RS256 서명·클레임을 검사한다. 실제 Media에 잘못된 신원으로 직접 조회하면 401, Gateway에 토큰 없이 또는 변조 토큰으로 조회하면 401인지 확인한다. 정상 Access Token과 위조·중복 신원 헤더로 임의 Media UUID를 조회하면 Media의 `404 NOT_FOUND`를 요구한다. 이는 인증 후 업무 조회 도달을 확인하며 데이터는 생성하지 않는다. 실제 리소스 조회 200·업무 인가 전체·다른 서비스 호환성 성공을 뜻하지 않는다. 이 호출자는 실제 BFF 구현도 아니다.
 - TLS health 실패 시 마지막 HTTP 상태와 curl 종료 코드만 출력한다. curl 오류 원문·토큰·설정 전체는 출력하지 않는다. 실제 실행이 실패하면 원인을 확인한 뒤 재시도 여부를 정하며 같은 검사를 무작정 반복하지 않는다.
 - `finally`와 워크플로의 후속 `Recover`는 Auth의 원래 비활성 환경·이미지·마운트·포트·네트워크 복구, 이번 Refresh Token 해시 키의 UUID 소유 확인 후 삭제, 소유 라벨로 확인한 호출자·수신기·HTTPS 컨테이너와 인증서/임시 파일 정리를 수행한다. 강제 실행기 종료 등으로 남으면 같은 ref의 `Recover`를 실행한다. 복구 파일이 없거나 소유권·상태가 다르면 자동 삭제하지 않는다. 응답 유실로 발급 토큰을 확인하지 못한 경우는 정리 완료로 판정하지 않는다.
+- Auth 복구 후 Redis 토큰 정리가 실패해도 나머지 임시 자원·파일 정리를 계속한다. 전체 성공으로 보고하지 않으며, 보호된 `state.json`에 소유자·발급 기록·Redis 대상과 필요한 Redis 자격증명만 남긴다. 이후 `Recover`는 이 Redis 정리만 재시도하고 성공하면 상태 파일·빈 디렉터리를 삭제한다. 다른 Auth 자격증명·환경과 임시 인증서 파일은 보존하지 않는다.
 - 성공 후 기존 계정 workflow의 `Cleanup`으로 격리 계정을 삭제한다. 정상/실패 및 기존 서비스 복구를 확인한 뒤 실제 업무 서비스 미검증 범위와 함께 이슈에 기록한다. EC2·Media 설정/배포·BFF 구현은 변경하지 않는다.
 
 **내 PC G24**에서는 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .github/scripts/g28-account.tests.ps1`로 자원 없는 자체검사를 수행한다. `g28-account.yml`의 push/PR도 자체검사만 실행한다. 실제 작업은 승인된 소스 ref를 지정한 수동 API 실행으로 operation과 execution_approved를 명시한다. 인증번호를 채팅·커밋·워크플로 입력에 적지 않고 임시 Secret으로만 입력한다.

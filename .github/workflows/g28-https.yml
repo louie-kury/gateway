@@ -32,9 +32,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify-script:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Windows]
+  self-check:
+    name: https-self-check
+    runs-on: windows-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +43,15 @@ jobs:
       - name: 자원 생성 없는 자체검사
         shell: powershell
         run: .\.github\scripts\g28-https.tests.ps1
+  verify-script:
+    needs: self-check
+    if: github.event_name == 'workflow_dispatch' && inputs.execution_approved == true
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: G28 상위 경로와 배포 지침 확인
         shell: powershell
         run: |

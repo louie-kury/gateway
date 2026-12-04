@@ -274,6 +274,15 @@ function Remove-LoginRefresh {
     Assert-LoginCheck ($remaining.Count -eq 1 -and $remaining[0] -eq '0') 'refresh-deleted'
 }
 
+function Assert-LoginOriginalGateway {
+    $original = Read-HttpsContainer $script:loginState.originalGatewayId
+    Assert-HttpsSource $original
+    $request = [Net.HttpWebRequest]::Create('http://192.168.10.137:8080/actuator/health')
+    $request.Proxy = $null; $request.Timeout = 5000
+    $response = $request.GetResponse()
+    try { Assert-LoginCheck ([int]$response.StatusCode -eq 200) 'original-gateway-health' } finally { $response.Dispose() }
+}
+
 function Remove-LoginResources {
     param([switch]$RecoverOnly)
     Assert-LoginPath
@@ -283,54 +292,71 @@ function Remove-LoginResources {
     }
     $script:loginState = Get-Content -LiteralPath $loginStateFile -Raw -Encoding UTF8 | ConvertFrom-Json
     Assert-LoginCheck ($script:loginState.owner -cmatch '^[a-f0-9]{32}$') 'state-owner'
-    if ($script:loginState.authTouched) { Set-LoginAuth $false }
-    Assert-HttpsAuthDisabled
-    if ($script:loginState.authTouched) {
-        $restoredAuth = Get-LoginAuth
-        $healthy = $false
-        for ($attempt = 0; $attempt -lt 40; $attempt++) {
-            try {
-                $health = @(Invoke-AccountDocker @('exec', $restoredAuth.Id, 'curl', '--silent', '--show-error',
-                    '--max-time', '3', '--noproxy', '*', '--output', '/dev/null', '--write-out', '%{http_code}',
-                    'http://127.0.0.1:8080/actuator/health') '')
-                $healthy = $health.Count -eq 1 -and $health[0] -eq '200'
-            } catch { }
-            if ($healthy) { break }; Start-Sleep -Seconds 2
+    if (-not $script:loginState.refreshCleanupPending) {
+        if ($script:loginState.authTouched) { Set-LoginAuth $false }
+        Assert-HttpsAuthDisabled
+        if ($script:loginState.authTouched) {
+            $restoredAuth = Get-LoginAuth
+            $healthy = $false
+            for ($attempt = 0; $attempt -lt 40; $attempt++) {
+                try {
+                    $health = @(Invoke-AccountDocker @('exec', $restoredAuth.Id, 'curl', '--silent', '--show-error',
+                        '--max-time', '3', '--noproxy', '*', '--output', '/dev/null', '--write-out', '%{http_code}',
+                        'http://127.0.0.1:8080/actuator/health') '')
+                    $healthy = $health.Count -eq 1 -and $health[0] -eq '200'
+                } catch { }
+                if ($healthy) { break }; Start-Sleep -Seconds 2
+            }
+            Assert-LoginCheck $healthy 'restored-auth-health'
+            $disabledJwks = @(Invoke-AccountDocker @('exec', $restoredAuth.Id, 'curl', '--silent', '--show-error',
+                '--max-time', '3', '--noproxy', '*', '--output', '/dev/null', '--write-out', '%{http_code}',
+                'http://127.0.0.1:8080/.well-known/jwks.json') '')
+            Assert-LoginCheck ($disabledJwks.Count -eq 1 -and $disabledJwks[0] -eq '404') 'restored-jwks-disabled'
         }
-        Assert-LoginCheck $healthy 'restored-auth-health'
-        $disabledJwks = @(Invoke-AccountDocker @('exec', $restoredAuth.Id, 'curl', '--silent', '--show-error',
-            '--max-time', '3', '--noproxy', '*', '--output', '/dev/null', '--write-out', '%{http_code}',
-            'http://127.0.0.1:8080/.well-known/jwks.json') '')
-        Assert-LoginCheck ($disabledJwks.Count -eq 1 -and $disabledJwks[0] -eq '404') 'restored-jwks-disabled'
     }
-    Remove-LoginRefresh
-    foreach ($name in @($callerName, $untrustedName, $probeName, $containerName)) {
-        $ids = @(Invoke-HttpsDocker @('ps', '--all', '--quiet', '--filter', "name=^/$name`$"))
-        if ($ids.Count -eq 0) { continue }
-        Assert-LoginCheck ($ids.Count -eq 1) 'resource-count'
-        $container = Read-HttpsContainer $ids[0]
-        if ($name -eq $containerName) {
-            $httpsState = Get-Content -LiteralPath $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            Assert-HttpsOwner $container $httpsState
-        } else {
-            Assert-LoginCheck ($container.Config.Labels.'gateway.auth17.login-owner' -ceq
-                $script:loginState.owner) 'resource-owner'
+    $refreshCleanupFailed = $false
+    try { Remove-LoginRefresh } catch { $refreshCleanupFailed = $true }
+    if (-not $script:loginState.refreshCleanupPending) {
+        foreach ($name in @($callerName, $untrustedName, $probeName, $containerName)) {
+            $ids = @(Invoke-HttpsDocker @('ps', '--all', '--quiet', '--filter', "name=^/$name`$"))
+            if ($ids.Count -eq 0) { continue }
+            Assert-LoginCheck ($ids.Count -eq 1) 'resource-count'
+            $container = Read-HttpsContainer $ids[0]
+            if ($name -eq $containerName) {
+                $httpsState = Get-Content -LiteralPath $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                Assert-HttpsOwner $container $httpsState
+            } else {
+                Assert-LoginCheck ($container.Config.Labels.'gateway.auth17.login-owner' -ceq
+                    $script:loginState.owner) 'resource-owner'
+            }
+            Invoke-HttpsDocker @('rm', '--force', $container.Id) | Out-Null
         }
-        Invoke-HttpsDocker @('rm', '--force', $container.Id) | Out-Null
+        Invoke-G28Https 'Cleanup' | Out-Null
+        Assert-LoginOriginalGateway
     }
-    Invoke-G28Https 'Cleanup' | Out-Null
-    $original = Read-HttpsContainer $script:loginState.originalGatewayId
-    Assert-HttpsSource $original
-    $request = [Net.HttpWebRequest]::Create('http://192.168.10.137:8080/actuator/health')
-    $request.Proxy = $null; $request.Timeout = 5000
-    $response = $request.GetResponse()
-    try { Assert-LoginCheck ([int]$response.StatusCode -eq 200) 'original-gateway-health' } finally { $response.Dispose() }
     $allowed = @('state.json', 'auth-override.json', 'gateway.env', 'server.pem', 'Auth17Probe.class')
     Assert-LoginCheck (@(Get-ChildItem -LiteralPath $loginDirectory -Force | Where-Object {
         $_.Name -notin $allowed -or $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
     }).Count -eq 0) 'cleanup-files'
-    foreach ($file in Get-ChildItem -LiteralPath $loginDirectory -Force) { Remove-Item -LiteralPath $file.FullName -Force }
-    [IO.Directory]::Delete($loginDirectory, $false)
+    foreach ($file in Get-ChildItem -LiteralPath $loginDirectory -Force) {
+        if ($file.Name -ne 'state.json') { Remove-Item -LiteralPath $file.FullName -Force }
+    }
+    if ($refreshCleanupFailed) {
+        $redisEnvironment = @{}
+        foreach ($name in @('REDIS_PASSWORD', 'REDIS_USERNAME', 'SPRING_DATA_REDIS_PASSWORD', 'SPRING_DATA_REDIS_USERNAME')) {
+            $property = $script:loginState.authEnvironment.PSObject.Properties[$name]
+            if ($null -ne $property) { $redisEnvironment[$name] = $property.Value }
+        }
+        $script:loginState = [pscustomobject]@{ owner = $script:loginState.owner; refreshCleanupPending = $true;
+            uuid = $script:loginState.uuid; refreshHash = $script:loginState.refreshHash;
+            redisId = $script:loginState.redisId; redisImage = $script:loginState.redisImage;
+            redisName = $script:loginState.redisName; authEnvironment = [pscustomobject]$redisEnvironment }
+        Save-LoginState
+        Assert-LoginCheck $false 'refresh-cleanup-pending'
+    }
+    Remove-Item -LiteralPath $loginStateFile -Force
+    Assert-LoginCheck (@(Get-ChildItem -LiteralPath $loginDirectory -Force).Count -eq 0) 'cleanup-directory-empty'
+    Remove-Item -LiteralPath $loginDirectory -Force
 }
 
 function Invoke-G28Login {

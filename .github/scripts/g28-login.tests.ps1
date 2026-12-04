@@ -191,4 +191,95 @@ try {
     $script:directMediaStatus = 404
     Assert-LoginRejected { Assert-LoginMedia 'e30.e30.AA' }
 } finally { ${function:Invoke-LoginRequest} = $requestFunction }
-Write-Output 'PASS: token contracts, Auth restore, TLS error diagnostics and actual Media authentication response checks (no resources created)'
+$cleanupFunctions = @('Assert-LoginPath', 'Test-Path', 'Get-Content', 'Get-ChildItem', 'Remove-Item',
+    'Save-LoginState', 'Remove-LoginRefresh', 'Set-LoginAuth', 'Assert-HttpsAuthDisabled', 'Get-LoginAuth',
+    'Invoke-AccountDocker', 'Invoke-HttpsDocker', 'Read-HttpsContainer', 'Assert-HttpsOwner',
+    'Invoke-G28Https', 'Assert-LoginOriginalGateway')
+$cleanupOriginals = @{}
+foreach ($name in $cleanupFunctions) {
+    $function = Get-Item -LiteralPath "Function:\$name" -ErrorAction SilentlyContinue
+    if ($function) { $cleanupOriginals[$name] = $function.ScriptBlock }
+}
+try {
+    $script:cleanupTrace = @()
+    $script:cleanupFiles = @('state.json', 'auth-override.json', 'gateway.env', 'server.pem', 'Auth17Probe.class')
+    $script:cleanupDirectoryExists = $true
+    $script:failRefreshCleanup = $true
+    $script:cleanupState = [pscustomobject]@{ owner = ('a' * 32); authTouched = $true; originalGatewayId = 'original';
+        uuid = $uuid; refreshHash = ('b' * 64); redisId = 'redis'; redisImage = 'sha256:redis'; redisName = '/redis';
+        authEnvironment = [pscustomobject]@{ REDIS_PASSWORD = 'TEST_ONLY_REDIS'; MYSQL_PASSWORD = 'TEST_ONLY_DB' } }
+    function Assert-LoginPath { }
+    function Test-Path {
+        param($LiteralPath)
+        if ($LiteralPath -eq $loginStateFile) { return 'state.json' -in $script:cleanupFiles }
+        return $script:cleanupDirectoryExists
+    }
+    function Get-Content {
+        param($LiteralPath, [switch]$Raw, $Encoding)
+        if ($LiteralPath -eq $loginStateFile) { return $script:cleanupState | ConvertTo-Json -Depth 12 }
+        return '{}'
+    }
+    function Get-ChildItem {
+        param($LiteralPath, [switch]$Force)
+        foreach ($name in $script:cleanupFiles) {
+            [pscustomobject]@{ Name = $name; FullName = (Join-Path $loginDirectory $name);
+                PSIsContainer = $false; Attributes = [IO.FileAttributes]::Normal }
+        }
+    }
+    function Remove-Item {
+        param($LiteralPath, [switch]$Force)
+        if ($LiteralPath -eq $loginDirectory) { $script:cleanupDirectoryExists = $false; return }
+        $script:cleanupFiles = @($script:cleanupFiles | Where-Object { $_ -ne [IO.Path]::GetFileName($LiteralPath) })
+    }
+    function Save-LoginState { $script:cleanupState = $script:loginState }
+    function Remove-LoginRefresh {
+        $script:cleanupTrace += 'refresh'
+        if ($script:failRefreshCleanup) { throw 'TEST ONLY: Redis unavailable' }
+    }
+    function Set-LoginAuth {
+        param([bool]$Enabled)
+        Assert-LoginCheck (-not $Enabled) 'cleanup-restores-auth'
+        $script:cleanupTrace += 'auth-restored'
+    }
+    function Assert-HttpsAuthDisabled { }
+    function Get-LoginAuth { return @{ Id = 'auth' } }
+    function Invoke-AccountDocker {
+        param($Arguments, $InputText)
+        if ($Arguments[-1] -like '*/.well-known/jwks.json') { return '404' }
+        return '200'
+    }
+    function Invoke-HttpsDocker {
+        param($Arguments)
+        if ($Arguments[0] -eq 'ps') { return 'owned-resource' }
+        $script:cleanupTrace += 'container-removed'
+    }
+    function Read-HttpsContainer {
+        param($Id)
+        return @{ Id = $Id; Config = @{ Labels = @{ 'gateway.auth17.login-owner' = ('a' * 32) } } }
+    }
+    function Assert-HttpsOwner { param($Container, $State) }
+    function Invoke-G28Https { param($ActionName) $script:cleanupTrace += 'https-cleaned' }
+    function Assert-LoginOriginalGateway { $script:cleanupTrace += 'original-healthy' }
+
+    Assert-LoginRejected { Remove-LoginResources }
+    Assert-LoginCheck ($cleanupTrace[0] -eq 'auth-restored' -and
+        @($cleanupTrace | Where-Object { $_ -eq 'container-removed' }).Count -eq 4 -and
+        'https-cleaned' -in $cleanupTrace -and 'original-healthy' -in $cleanupTrace) 'redis-failure-does-not-block-resources'
+    Assert-LoginCheck ($cleanupFiles.Count -eq 1 -and $cleanupFiles[0] -eq 'state.json' -and
+        $cleanupState.refreshCleanupPending -and $cleanupState.authEnvironment.REDIS_PASSWORD -ceq 'TEST_ONLY_REDIS' -and
+        'MYSQL_PASSWORD' -notin $cleanupState.authEnvironment.PSObject.Properties.Name -and
+        'authTouched' -notin $cleanupState.PSObject.Properties.Name) 'only-refresh-retry-state-remains'
+    $script:cleanupTrace = @()
+    Assert-LoginRejected { Remove-LoginResources }
+    Assert-LoginCheck ($cleanupTrace.Count -eq 1 -and $cleanupTrace[0] -eq 'refresh' -and
+        $cleanupDirectoryExists) 'pending-retry-does-not-repeat-resource-cleanup'
+    $script:failRefreshCleanup = $false
+    Remove-LoginResources
+    Assert-LoginCheck (-not $cleanupDirectoryExists -and $cleanupFiles.Count -eq 0) 'successful-retry-removes-state'
+} finally {
+    foreach ($name in $cleanupFunctions) {
+        if ($cleanupOriginals.ContainsKey($name)) { Set-Item -LiteralPath "Function:\$name" -Value $cleanupOriginals[$name] }
+        else { Microsoft.PowerShell.Management\Remove-Item -LiteralPath "Function:\$name" -Force }
+    }
+}
+Write-Output 'PASS: token contracts, Auth restore, TLS diagnostics, Media checks and Redis-failure cleanup/retry (no resources created)'
