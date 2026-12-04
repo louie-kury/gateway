@@ -2,6 +2,7 @@
 . "$PSScriptRoot\g28-account.ps1"
 $previousRunner = $env:RUNNER_NAME
 $previousDirectory = $env:DEV_COMPOSE_DIR
+$previousNativeExit = $global:LASTEXITCODE
 $canary = 'TEST_ONLY_SECRET_MUST_NOT_APPEAR'
 function Assert-AccountCheck { param($Condition) if (-not $Condition) { throw '계정 안전장치 자체검사 실패' } }
 function Assert-AccountRejected {
@@ -80,4 +81,5 @@ try {
 } finally {
     $env:RUNNER_NAME = $previousRunner
     $env:DEV_COMPOSE_DIR = $previousDirectory
+    $global:LASTEXITCODE = if ($null -eq $previousNativeExit) { 0 } else { $previousNativeExit }
 }
