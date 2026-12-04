@@ -1,6 +1,30 @@
+param([switch]$DockerTransport)
+
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\g28-login.ps1" -Operation Run
 Assert-LoginCheck ($Operation -ceq 'Run') 'requested-operation-preserved'
+
+if ($DockerTransport) {
+    foreach ($password in @('TEST_ONLY_REDIS_CANARY', 'zzzz TEST_ONLY_REDIS_CANARY',
+        ('  ' + [char]0xD55C + ' zzzz TEST_ONLY trailing  '))) {
+        $transportName = 'gateway-auth17-redis-transport-' + [guid]::NewGuid().ToString('N')
+        $transportId = & docker run --detach --rm --pull=never --network none --name $transportName `
+            redis:8.2.11 redis-server --requirepass $password --appendonly no
+        Assert-LoginCheck ($LASTEXITCODE -eq 0 -and $transportId -match '^[a-f0-9]{64}$') 'test-container'
+        try {
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 20; $attempt++) {
+                try {
+                    $ping = @(Invoke-LoginRedis $transportId @{ REDIS_PASSWORD = $password } @('PING'))
+                    $ready = $ping.Count -eq 1 -and $ping[0] -ceq 'PONG'
+                } catch { }
+                if ($ready) { break }; Start-Sleep -Milliseconds 100
+            }
+            Assert-LoginCheck $ready 'real-redis-transport'
+        } finally { & docker rm --force $transportId | Out-Null }
+    }
+    Write-Output 'PASS: real Redis transport preserves base64 r/n, whitespace, UTF-8 and trailing spaces (fake passwords, network disabled, automatic cleanup)'
+}
 
 function Assert-LoginRejected {
     param([scriptblock]$Call)

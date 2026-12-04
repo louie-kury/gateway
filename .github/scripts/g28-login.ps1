@@ -81,7 +81,8 @@ function Invoke-LoginRedis {
         $AuthEnvironment.SPRING_DATA_REDIS_PASSWORD } else { $AuthEnvironment.REDIS_PASSWORD }
     $username = if ($AuthEnvironment.SPRING_DATA_REDIS_USERNAME) { $AuthEnvironment.SPRING_DATA_REDIS_USERNAME } else { $AuthEnvironment.REDIS_USERNAME }
     Assert-LoginCheck ($password -notmatch '[\r\n]' -and (-not $username -or $username -cmatch '^[A-Za-z0-9_-]+$')) 'redis-credential-shape'
-    $read = 'IFS= read -r AUTH17_REDIS64 || exit 91; if [ -n "$AUTH17_REDIS64" ]; then REDISCLI_AUTH=$(printf %s "$AUTH17_REDIS64" | tr -d "\r\n" | base64 -d) || exit 92; export REDISCLI_AUTH; else unset REDISCLI_AUTH; fi; command -v redis-cli >/dev/null 2>&1 || exit 93; exec redis-cli --no-auth-warning "$@"'
+    # Single shell quotes preserve the character class across Windows native argument parsing.
+    $read = 'IFS= read -r AUTH17_REDIS64 || exit 91; if [ -n "$AUTH17_REDIS64" ]; then REDISCLI_AUTH=$(printf %s "$AUTH17_REDIS64" | tr -d ''[:space:]'' | base64 -d) || exit 92; export REDISCLI_AUTH; else unset REDISCLI_AUTH; fi; command -v redis-cli >/dev/null 2>&1 || exit 93; exec redis-cli --no-auth-warning "$@"'
     $cliArguments = @('exec', '-i', $Id, 'sh', '-c', $read, 'sh')
     if ($username) { $cliArguments += @('--user', $username) }
     $inputText = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$password)) + "`n"
