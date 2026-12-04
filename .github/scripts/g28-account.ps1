@@ -8,16 +8,23 @@ $accountFile = Join-Path $accountDirectory 'account.json'
 function Invoke-AccountDocker {
     param([string[]]$Arguments, [string]$InputText)
     $previousEncoding = $OutputEncoding
+    $previousErrorAction = $ErrorActionPreference
     try {
         $OutputEncoding = New-Object Text.UTF8Encoding($false)
+        $ErrorActionPreference = 'Continue'
         $output = @($InputText | & docker @Arguments 2>&1)
+        $script:accountNativeExit = $LASTEXITCODE
+        foreach ($line in $output) {
+            if ([string]$line -match '^ERROR\s+(\d{4})\s') { $script:accountMysqlError = [int]$Matches[1] }
+        }
         if ($LASTEXITCODE -ne 0) { throw 'Docker 요청 실패' }
         return $output
     } catch { throw '보호된 내부 요청이 실패했습니다. 원문은 출력하지 않습니다.' }
-    finally { $OutputEncoding = $previousEncoding }
+    finally { $OutputEncoding = $previousEncoding; $ErrorActionPreference = $previousErrorAction }
 }
 
 function Get-AccountContext {
+    $script:accountStage = 'context-auth'
     if ($env:RUNNER_NAME -ne 'G28' -or $env:DEV_COMPOSE_DIR -ne 'C:\Users\G28\Desktop\docker-compose') {
         throw '승인된 G28 실행기와 경로가 아닙니다.'
     }
@@ -28,12 +35,14 @@ function Get-AccountContext {
     if ($auth.Count -ne 1) { throw 'Auth 하나를 식별해야 합니다.' }
     $values = @{}
     foreach ($entry in $auth[0].Config.Env) { $pair = $entry.Split('=', 2); if ($pair.Count -eq 2) { $values[$pair[0]] = $pair[1] } }
+    $script:accountStage = 'context-database-url'
     try { $uri = [uri]($values.MYSQL_URL -replace '^jdbc:', '') }
     catch { throw 'Auth DB 주소를 해석할 수 없습니다.' }
     $schema = $uri.AbsolutePath.TrimStart('/')
     if ($uri.Scheme -ne 'mysql' -or $schema -notmatch '^[A-Za-z0-9_]+$' -or $uri.UserInfo) {
         throw '승인된 형식의 MySQL 주소가 아닙니다.'
     }
+    $script:accountStage = 'context-local-database'
     $database = @($containers | Where-Object {
         $_.State.Running -and $_.Config.Image -match '(^|/)(mysql|mariadb)(:|@)' -and
         $uri.Host -in $_.NetworkSettings.Networks.$networkName.Aliases
@@ -106,6 +115,7 @@ function Invoke-G28Account {
     param([string]$ActionName)
     Assert-AccountPath
     $context = Get-AccountContext
+    $script:accountStage = 'database-cleanup-permissions'
     $connection = @(Invoke-AccountSql $context ('START TRANSACTION; DELETE FROM user_profile WHERE 1=0; ' +
         'DELETE FROM login_credential WHERE 1=0; DELETE FROM account WHERE 1=0; ROLLBACK; SELECT 1;'))
     if ($connection.Count -ne 1 -or $connection[0] -ne '1') { throw 'G28 DB 접속을 확인하지 못했습니다.' }
@@ -199,7 +209,9 @@ function Invoke-G28Account {
 if ($MyInvocation.InvocationName -ne '.') {
     try { Invoke-G28Account $Operation | ConvertTo-Json }
     catch {
-        [pscustomobject]@{ operation = $Operation; succeeded = $false; httpStatus = $script:accountFailedHttpStatus } |
+        [pscustomobject]@{ operation = $Operation; succeeded = $false; httpStatus = $script:accountFailedHttpStatus;
+            stage = $script:accountStage; sourceLine = $_.InvocationInfo.ScriptLineNumber;
+            nativeExit = $script:accountNativeExit; mysqlError = $script:accountMysqlError } |
             ConvertTo-Json
         Write-Error 'G28 계정 작업이 실패했습니다. 비밀값 보호를 위해 원문은 출력하지 않습니다.'
         exit 1

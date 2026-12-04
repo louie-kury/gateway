@@ -55,6 +55,9 @@ try {
     Assert-AccountCheck ((Get-AccountWhere $state).Contains("a.uuid='$($state.uuid)'"))
 
     $sentArguments = $null; $sentInput = $null
+    function docker { $global:LASTEXITCODE = 1; return "ERROR 1142 (42000): $canary" }
+    Assert-AccountRejected { Invoke-AccountDocker @('exec') 'test-only-input' }
+    Assert-AccountCheck ($script:accountNativeExit -eq 1 -and $script:accountMysqlError -eq 1142)
     function Invoke-AccountDocker {
         param($Arguments, $InputText)
         $script:sentArguments = $Arguments; $script:sentInput = $InputText
