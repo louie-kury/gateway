@@ -11,6 +11,7 @@ import com.example.gateway.application.domain.model.AccessTokenVerificationUnava
 import com.example.gateway.adapter.out.jwt.HmacInternalTokenIssuer;
 import com.example.gateway.application.domain.service.AuthenticateRequestService;
 import com.example.gateway.application.port.out.RevokedAccessTokenLookup;
+import com.example.gateway.application.port.in.AuthenticateAuthServiceUseCase;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -36,6 +37,9 @@ import reactor.core.publisher.Mono;
 
 class AccessIdentityGatewayFilterTest {
 
+    private static final AuthenticateAuthServiceUseCase UNEXPECTED_SERVICE_AUTHENTICATION = (key, scope) -> {
+        throw new AssertionError("must not authenticate service");
+    };
     private static final String INTERNAL_SECRET = "test-internal-auth-secret-not-for-production-use-256bit";
 
     @ParameterizedTest(name = "{0} {1}")
@@ -229,7 +233,7 @@ class AccessIdentityGatewayFilterTest {
         var service = new AuthenticateRequestService(
                 token -> Mono.just(new AccessIdentity(token, "jti")), lookup,
                 new HmacInternalTokenIssuer(key(INTERNAL_SECRET), Duration.ofSeconds(60), Clock.systemUTC()));
-        return new AccessIdentityGatewayFilter(service);
+        return new AccessIdentityGatewayFilter(service, UNEXPECTED_SERVICE_AUTHENTICATION);
     }
 
     private static SecretKey key(String secret) {
@@ -242,8 +246,8 @@ class AccessIdentityGatewayFilterTest {
 
     @Test
     void keyLookupFailureReturns503WithoutForwarding() {
-        var filter = new AccessIdentityGatewayFilter((token, targetService) -> Mono.error(
-                new AccessTokenVerificationUnavailableException()));
+        var filter = new AccessIdentityGatewayFilter((token, targetService) ->
+                Mono.error(new AccessTokenVerificationUnavailableException()), UNEXPECTED_SERVICE_AUTHENTICATION);
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer input"));
         routeTo(exchange, "lb://media-service");
@@ -254,7 +258,7 @@ class AccessIdentityGatewayFilterTest {
     @Test
     void invalidTokenReturns401WithoutForwarding() {
         var filter = new AccessIdentityGatewayFilter((token, targetService) ->
-                Mono.error(new InvalidAccessTokenException()));
+                Mono.error(new InvalidAccessTokenException()), UNEXPECTED_SERVICE_AUTHENTICATION);
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer input"));
         routeTo(exchange, "lb://media-service");
@@ -265,7 +269,7 @@ class AccessIdentityGatewayFilterTest {
     @Test
     void rejectsDuplicateAuthorizationHeadersBeforeAuthentication() {
         var filter = new AccessIdentityGatewayFilter((token, targetService) ->
-                Mono.error(new AssertionError("must not authenticate")));
+                Mono.error(new AssertionError("must not authenticate")), UNEXPECTED_SERVICE_AUTHENTICATION);
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer first", "Bearer second"));
         routeTo(exchange, "lb://media-service");
@@ -276,7 +280,8 @@ class AccessIdentityGatewayFilterTest {
     @ValueSource(strings = {"", "http://media-service", "lb:/missing"})
     void cannotIssueAnInternalTokenWithoutATrustedServiceRoute(String targetUri) {
         var filter = new AccessIdentityGatewayFilter((token, targetService) ->
-                Mono.error(new AssertionError("must not authenticate without a trusted target")));
+                Mono.error(new AssertionError("must not authenticate without a trusted target")),
+                UNEXPECTED_SERVICE_AUTHENTICATION);
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer input"));
         if (!targetUri.isEmpty()) {

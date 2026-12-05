@@ -90,3 +90,15 @@ com.example.gateway
 JWKS 어댑터는 고정 주소 조회·키 선택·캐시·동시 조회 통합을 담당하고 검증기는 서명·클레임을 검증한다. 키 확인 장애는 도메인 예외로 전달하며 입력 필터가 인증 실패 401과 장애 503을 구분한다. 후속 서비스 실행은 인증 오류 변환 범위 밖에 둔다. 운영값은 [인증 운영 정책](requirements.md#인증-운영-정책)을 따른다.
 
 인증 필터는 선택된 Gateway 라우트의 부하 분산 대상 서비스명을 입력 포트로 전달하고 인증 서비스가 내부 토큰 발급 포트까지 전달한다. 발급기는 고정 발급자와 해당 서비스 하나를 대상으로 서명한다. 도메인 서비스와 포트에는 Gateway Route·URI 자료형을 전달하지 않는다. 외부 헤더를 대상 선택 근거로 사용하지 않으며 상세 규격은 [내부 토큰 계약](requirements.md#내부-토큰)을 따른다.
+
+## Auth 서비스 인증
+
+`AccessIdentityGatewayFilter`가 Member 내부 요청을 사용자 인증보다 먼저 분기한다.
+HTTP 경로·메서드·대상 라우트 검사와 헤더 제거는 필터가 맡는다.
+`AuthenticateAuthServiceUseCase`를 구현한 `AuthenticateAuthService`는 전용 자격을 검증하고
+`IssueAuthServiceTokenPort`로 토큰을 발급한다. 사용자 인증 포트와 구분하며
+`HmacInternalTokenIssuer`가 같은 서명 키로 두 출력 포트를 구현한다.
+`GatewayAuthServiceProperties`·`GatewayAuthServiceConfiguration`에서 설정 검증과 조립을 담당한다.
+호출 자격 실패와 설정 부재는 각각 도메인 예외로 전달하고 필터에서 403·503으로 변환한다.
+후속 서비스 오류는 이 예외 처리 범위 밖에서 전달한다.
+세부 계약은 [Auth 서비스 인증](requirements.md#auth-서비스의-member-내부-api-호출-25)을 따른다.

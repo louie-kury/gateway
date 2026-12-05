@@ -173,6 +173,53 @@ Auth가 현재 발급하지 않는 type·loginId·sid를 내부 토큰의 필수
 
 Auth는 미신뢰 피어·누락/중복/잘못된 IP를 403으로 거부하며 로그인에서 실제 연결 IP로 대체하지 않는다. 신뢰 경로 준비 후에만 로그인을 활성화한다. Auth 피어 검증을 해제하거나 브라우저에 서버 비밀값을 전달해 우회하지 않으며 `X-Internal-Token`을 BFF 인증에 재사용하지 않는다.
 
+## Auth 서비스의 Member 내부 API 호출 (#25)
+
+Member `29344e1`의 [API 계약](https://github.com/louie-kury/KJH-member-service/blob/29344e1/docs/api.md)에 맞춘다.
+Auth #40의 가입 연동은 후속 작업이며, 사용자 프로필 GET·PATCH 인증과 구분한다.
+
+| 메서드·외부 경로 | 내부 JWT scope |
+| --- | --- |
+| `PUT /member-service/api/internal/profiles/{accountId}` | `profiles:create` |
+| `GET /member-service/api/internal/nicknames/availability?nickname=Hello` | `nicknames:read` |
+
+- Auth는 각 요청의 `X-Auth-Service-Key`에 전용 비밀값 하나를 전달한다. Gateway 설정은
+  `gateway.auth-service.key`, 환경변수는 `GATEWAY_AUTH_SERVICE_KEY`다.
+- 비밀값은 공백·쉼표 없는 출력 가능한 ASCII 32바이트 이상으로 정하며 BFF 키·내부 JWT 서명 키와 분리한다.
+  설정이 없거나 빈 문자열이면 기동을 유지하고 허용된 내부 요청만 503으로 거부한다.
+  주입한 값의 형식이 잘못됐거나 다른 키를 재사용하면 기동을 거부한다.
+- 설정이 준비됐지만 요청 키가 누락·불일치·중복이면 403이다. 일반 사용자 Access JWT는 이 자격을 대신하지 못한다.
+- 생성 accountId는 표준 UUID 형식이어야 한다. 허용하지 않은 내부 경로·메서드·UUID 형식과
+  인코딩·matrix parameter·점 경로·중복/끝 슬래시 등 경로 변형은 403으로 거부한다.
+- 실제 선택된 라우트가 `lb://member-service`가 아니거나 확인할 수 없으면 503이다.
+  서비스 자격으로 다른 서비스나 사용자 `/members/me`에 접근할 수 없다.
+- 서비스 키는 모든 업무 요청에서 제거한다. 서비스 요청의 외부 `X-Account-Id`, `X-Internal-Token`,
+  `Authorization`을 제거하고 Gateway가 서명한 `X-Internal-Token` 하나만 설정한다.
+  HTTP 메서드·쿼리·본문, 기존 `StripPrefix=1`과 Member의 응답 상태·본문은 유지한다.
+
+서비스 JWT는 기존 내부 HMAC 서명 키의 UTF-8 바이트와 JJWT 알고리즘 선택을 그대로 사용한다.
+`iss=gateway`, `sub=auth-service`, `aud=["member-service"]`, 새 UUID인 `jti`, 현재 UTC 시각인 `iat`,
+`exp=iat+60초`와 경로별 scope 하나를 담는다. `accountId` 클레임은 넣지 않는다.
+서비스 JWT 수명은 사용자 `internal-token-ttl` 설정과 무관하게 60초로 고정한다.
+Gateway가 요청마다 발급하며 별도 저장·토큰 발급 API는 두지 않는다. 토큰과 실제 비밀값은 기록하지 않는다.
+
+### 전송 보호와 배포 인계
+
+Auth는 Nginx의 HTTPS 주소로 호출하며 HTTPS는 기존 Nginx에서 종료한다.
+Gateway는 HTTP로 전달됐다는 이유만으로 거부하거나 외부 `Forwarded`·`X-Forwarded-Proto`를 신뢰해
+HTTPS 여부를 판정하지 않는다. 로컬 HTTP 검증과 배포 HTTPS 검증을 구분한다.
+배포 담당자는 Nginx→Gateway 구간의 보호 방식과 Gateway 직접 접근 제한을 확인해야 한다.
+이 구현에 Nginx·Compose·배포 설정 변경은 포함하지 않는다.
+
+### 검증 항목
+
+서비스 키 정상·누락·불일치·중복·미설정, 두 경로의 최소 scope·60초 수명·HMAC 호환성,
+외부 신원 헤더 제거, 잘못된 대상 라우트·경로 변형 차단을 검사한다.
+실제 Gateway 라우트를 거쳐 생성 본문·닉네임 쿼리·접두사 제거와 응답 전달을 확인하며,
+기존 RS256 사용자 인증의 GET·PATCH와 서비스 자격의 상호 접근 거부를 회귀 검사한다.
+실제 Member·MongoDB 검사와 모의 후속 HTTP 서버 검사는 구분한다.
+Auth #40의 실제 가입 호출, 배포 Nginx HTTPS와 직접 접근 제한은 별도 확인한다.
+
 ## 인증 운영 정책
 
 **승인 완료.** 토큰·JWKS·인증 오류 구분과 Gateway 측 BFF 로그인 인증·IP 전달을 구현했다. 실제 BFF·TLS 경로 준비와 배포 검증은 별도다. Auth의 현재 발급 계약을 따르며, 일시 장애를 잘못된 로그인으로 처리하지 않는다. 다음 값은 개발 환경의 초기 운영 기준이다.
