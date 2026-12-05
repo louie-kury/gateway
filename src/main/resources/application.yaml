@@ -112,6 +112,8 @@ springdoc:
     enabled: false
 
 gateway:
+  auth-service:
+    key: ${GATEWAY_AUTH_SERVICE_KEY:}
   bff:
     internal-key: ${GATEWAY_BFF_INTERNAL_KEY:}
     allowed-peers: ${GATEWAY_BFF_ALLOWED_PEERS:}

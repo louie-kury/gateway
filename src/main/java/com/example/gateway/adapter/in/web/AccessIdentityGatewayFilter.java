@@ -2,12 +2,16 @@ package com.example.gateway.adapter.in.web;
 
 import static org.springframework.cloud.gateway.support.ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR;
 
-import com.example.gateway.application.port.in.AuthenticateRequestUseCase;
-import com.example.gateway.application.domain.model.InvalidAccessTokenException;
 import com.example.gateway.application.domain.model.AccessTokenVerificationUnavailableException;
+import com.example.gateway.application.domain.model.InvalidAccessTokenException;
+import com.example.gateway.application.domain.model.InvalidServiceCredentialException;
+import com.example.gateway.application.domain.model.ServiceAuthenticationUnavailableException;
+import com.example.gateway.application.port.in.AuthenticateAuthServiceUseCase;
+import com.example.gateway.application.port.in.AuthenticateRequestUseCase;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -18,8 +22,10 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.server.PathContainer;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
@@ -30,6 +36,12 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
 
     public static final String ACCOUNT_ID_HEADER = "X-Account-Id";
     public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
+    public static final String AUTH_SERVICE_KEY_HEADER = "X-Auth-Service-Key";
+    private static final String MEMBER_INTERNAL_PATH = "/member-service/api/internal";
+    private static final Pattern CREATE_PROFILE_PATH = Pattern.compile(
+            MEMBER_INTERNAL_PATH + "/profiles/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
+                    + "-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+    private static final String NICKNAME_PATH = MEMBER_INTERNAL_PATH + "/nicknames/availability";
     private static final String BEARER_PREFIX = "Bearer ";
     private static final Set<String> PUBLIC_AUTH_POST_PATHS = Set.of(
             "/auth-service/api/auth/sign-up",
@@ -43,9 +55,12 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     private static final Pattern PUBLIC_POST_PATH = Pattern.compile("/board-service/api/posts(?:/[a-zA-Z0-9_-]+)?");
 
     private final AuthenticateRequestUseCase authenticateRequest;
+    private final AuthenticateAuthServiceUseCase authenticateAuthService;
 
-    public AccessIdentityGatewayFilter(AuthenticateRequestUseCase authenticateRequest) {
+    public AccessIdentityGatewayFilter(AuthenticateRequestUseCase authenticateRequest,
+            AuthenticateAuthServiceUseCase authenticateAuthService) {
         this.authenticateRequest = authenticateRequest;
+        this.authenticateAuthService = authenticateAuthService;
     }
 
     @Override
@@ -56,6 +71,9 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
+        if (isMemberInternalRequest(request)) {
+            return authenticateServiceRequest(exchange, chain);
+        }
         if (!requiresAccessToken(request)) {
             return chain.filter(withoutClientIdentity(exchange, null, null));
         }
@@ -83,6 +101,58 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
                     return chain.filter(
                             withoutClientIdentity(exchange, identity.accountId(), identity.internalToken()));
                 });
+    }
+
+    private Mono<Void> authenticateServiceRequest(ServerWebExchange exchange, GatewayFilterChain chain) {
+        ServerHttpRequest request = exchange.getRequest();
+        String path = request.getURI().getRawPath();
+        String scope;
+        if (HttpMethod.PUT.equals(request.getMethod()) && CREATE_PROFILE_PATH.matcher(path).matches()) {
+            scope = "profiles:create";
+        } else if (HttpMethod.GET.equals(request.getMethod()) && NICKNAME_PATH.equals(path)) {
+            scope = "nicknames:read";
+        } else {
+            return forbidden(exchange);
+        }
+        Route route = exchange.getAttribute(GATEWAY_ROUTE_ATTR);
+        if (route == null || !"lb".equals(route.getUri().getScheme())
+                || !"member-service".equals(route.getUri().getHost())) {
+            return unavailable(exchange);
+        }
+        var values = request.getHeaders().get(AUTH_SERVICE_KEY_HEADER);
+        String key = values != null && values.size() == 1 ? values.get(0) : null;
+        String internalToken;
+        try {
+            internalToken = authenticateAuthService.authenticate(key, scope);
+        } catch (InvalidServiceCredentialException exception) {
+            return forbidden(exchange);
+        } catch (ServiceAuthenticationUnavailableException exception) {
+            return unavailable(exchange);
+        }
+        ServerWebExchange forwarded = withoutClientIdentity(exchange, null, internalToken);
+        // 서비스 요청에는 사용자 Access Token을 전달하지 않는다.
+        ServerHttpRequest serviceRequest = forwarded.getRequest().mutate()
+                .headers(headers -> headers.remove(HttpHeaders.AUTHORIZATION)).build();
+        return chain.filter(forwarded.mutate().request(serviceRequest).build());
+    }
+
+    private static boolean isMemberInternalRequest(ServerHttpRequest request) {
+        String decodedPath = request.getPath().pathWithinApplication().elements().stream()
+                .map(element -> element instanceof PathContainer.PathSegment segment
+                        ? segment.valueToMatch() : element.value())
+                .collect(Collectors.joining());
+        String normalizedPath = StringUtils.cleanPath("/" + String.join("/",
+                StringUtils.tokenizeToStringArray(decodedPath, "/", false, true)));
+        return internalPath(request.getURI().getRawPath()) || internalPath(normalizedPath);
+    }
+
+    private static boolean internalPath(String path) {
+        return MEMBER_INTERNAL_PATH.equals(path) || path.startsWith(MEMBER_INTERNAL_PATH + "/");
+    }
+
+    private static Mono<Void> forbidden(ServerWebExchange exchange) {
+        exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
+        return exchange.getResponse().setComplete();
     }
 
     static boolean requiresAccessToken(ServerHttpRequest request) {
@@ -122,10 +192,13 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
             ServerWebExchange exchange, String accountId, String internalToken) {
         ServerHttpRequest request = exchange.getRequest().mutate()
                 .headers(headers -> {
+                    headers.remove(AUTH_SERVICE_KEY_HEADER);
                     headers.remove(ACCOUNT_ID_HEADER);
                     headers.remove(INTERNAL_TOKEN_HEADER);
                     if (accountId != null) {
                         headers.set(ACCOUNT_ID_HEADER, accountId);
+                    }
+                    if (internalToken != null) {
                         headers.set(INTERNAL_TOKEN_HEADER, internalToken);
                     }
                 })

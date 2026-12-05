@@ -27,3 +27,18 @@ Copy-Item application-local.example.yaml application-local.yaml
 JWKS는 보호 요청에서 지연 조회한다. Auth 로그인·JWKS가 비활성 상태여도 Gateway는 기동하며, 필요한 키를 확인하지 못한 보호 요청은 503으로 차단한다. 기존 HMAC Access Token은 거부하므로 전환 후 재로그인이 필요하다. 내부 토큰은 기존 사용자 식별 클레임에 발급자·서비스 대상을 추가하며 상세 규격은 [내부 토큰 계약](docs/requirements.md#내부-토큰)을 따른다. Gateway 측 BFF 로그인 인증·IP 전달을 구현했다.
 
 내 PC에서 로그인 경로까지 검사할 때는 `GATEWAY_BFF_INTERNAL_KEY`와 `GATEWAY_BFF_ALLOWED_PEERS`를 안전한 환경 설정으로 주입한다. 실제 비밀값을 명령 기록·문서에 쓰지 않는다. 두 설정이 준비되지 않아도 라우팅·Swagger는 기동하며 로그인만 503으로 차단한다. 허용 피어 형식과 403/503 응답, 배포 전 TLS 확인은 [BFF 운영 정책](docs/requirements.md#bff-인증과-배포-전-확인)을 따른다.
+
+## Auth의 Member 내부 API 호출
+
+Auth 프로필 생성·닉네임 조회에는 `GATEWAY_AUTH_SERVICE_KEY`를 주입한다.
+Auth는 `X-Auth-Service-Key`로 같은 전용 비밀값을 전달하며 Gateway가 경로별 권한의 60초 내부 JWT로 바꾼다.
+키가 준비되지 않으면 해당 내부 API만 503으로 차단한다.
+허용 경로·키 분리·오류와 Nginx HTTPS 배포 조건은 [서비스 인증 계약](docs/requirements.md#auth-서비스의-member-내부-api-호출-25)을 따른다.
+Auth의 실제 가입 호출 전환은 Auth #40의 범위다.
+
+내 PC의 Git Bash에서 JDK 17로 전체 회귀·패키징을 확인한다.
+
+```bash
+export JAVA_HOME='C:/Program Files/Java/jdk-17'
+./gradlew.bat clean test bootJar --no-daemon
+```

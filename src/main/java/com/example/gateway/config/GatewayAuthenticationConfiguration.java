@@ -57,7 +57,7 @@ public class GatewayAuthenticationConfiguration {
     }
 
     @Bean
-    IssueInternalTokenPort internalTokenIssuer() {
+    HmacInternalTokenIssuer internalTokenIssuer() {
         return new HmacInternalTokenIssuer(internalKey, internalTtl, Clock.systemUTC());
     }
 

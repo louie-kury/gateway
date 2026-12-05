@@ -55,4 +55,36 @@ class HmacInternalTokenIssuerTest {
                 Jwts.SIG.HS256.key().build(), Duration.ofSeconds(60), Clock.systemUTC());
         assertThatIllegalArgumentException().isThrownBy(() -> issuer.issueInternalToken("account", targetService));
     }
+    @ParameterizedTest
+    @ValueSource(ints = {32, 48, 64})
+    void serviceTokensPreserveHmacKeyCompatibilityAndFixedLifetime(int keyBytes) {
+        byte[] bytes = new byte[keyBytes];
+        new java.security.SecureRandom().nextBytes(bytes);
+        var key = io.jsonwebtoken.security.Keys.hmacShaKeyFor(bytes);
+        var issuer = new HmacInternalTokenIssuer(key, Duration.ofMinutes(5), Clock.systemUTC());
+        var first = Jwts.parser().verifyWith(key).build()
+                .parseSignedClaims(issuer.issueAuthServiceToken("profiles:create"));
+        var second = Jwts.parser().verifyWith(key).build()
+                .parseSignedClaims(issuer.issueAuthServiceToken("nicknames:read"));
+        assertThat(first.getHeader().getAlgorithm()).isEqualTo(switch (keyBytes) {
+            case 32 -> "HS256";
+            case 48 -> "HS384";
+            default -> "HS512";
+        });
+        assertThat(first.getPayload().getId()).isNotEqualTo(second.getPayload().getId());
+        assertThat(Duration.between(first.getPayload().getIssuedAt().toInstant(),
+                first.getPayload().getExpiration().toInstant())).isEqualTo(Duration.ofSeconds(60));
+        assertThat(first.getPayload().get("scope")).isEqualTo("profiles:create");
+        assertThat(second.getPayload().get("scope")).isEqualTo("nicknames:read");
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"profiles:delete", "profiles:create nicknames:read"})
+    void cannotIssueUnapprovedServiceScopes(String scope) {
+        var issuer = new HmacInternalTokenIssuer(
+                Jwts.SIG.HS256.key().build(), Duration.ofSeconds(60), Clock.systemUTC());
+        assertThatIllegalArgumentException().isThrownBy(() -> issuer.issueAuthServiceToken(scope));
+    }
+
 }
