@@ -1,0 +1,3 @@
+gateway:
+  bff:
+    login-mode: ${GATEWAY_BFF_LOGIN_MODE:direct}

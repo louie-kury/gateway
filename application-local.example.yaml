@@ -20,8 +20,9 @@ eureka:
 gateway:
   auth-service:
     key: ${GATEWAY_AUTH_SERVICE_KEY:}
-  # 내 PC의 로그인 검증에만 사용할 전용 비밀값과 직접 연결 피어를 환경변수로 주입한다.
+  # local은 Swagger 직접 로그인이다. BFF 연동 검증 시 GATEWAY_BFF_LOGIN_MODE=bff로 전환한다.
   bff:
+    login-mode: ${GATEWAY_BFF_LOGIN_MODE:direct}
     internal-key: ${GATEWAY_BFF_INTERNAL_KEY:}
     allowed-peers: ${GATEWAY_BFF_ALLOWED_PEERS:}
   auth:

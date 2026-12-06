@@ -6,6 +6,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(GatewayBffProperties.class)
@@ -13,7 +15,14 @@ public class GatewayBffConfiguration {
 
     @Bean
     BffLoginGatewayFilter bffLoginGatewayFilter(GatewayBffProperties properties, GatewayAuthProperties auth,
+            Environment environment,
             @Value("${server.forward-headers-strategy:none}") String forwardHeadersStrategy) {
+        var mode = properties.getLoginMode();
+        if (mode == null || (mode == BffLoginGatewayFilter.LoginMode.DIRECT
+                && (!environment.acceptsProfiles(Profiles.of("local", "dev"))
+                || environment.acceptsProfiles(Profiles.of("prod", "production"))))) {
+            throw new IllegalStateException("직접 로그인은 local·dev 프로필에서만 사용할 수 있습니다.");
+        }
         if (!"none".equalsIgnoreCase(forwardHeadersStrategy)) {
             throw new IllegalStateException("BFF 피어 검증에는 server.forward-headers-strategy=none이 필요합니다.");
         }
@@ -27,6 +36,6 @@ public class GatewayBffConfiguration {
                 throw new IllegalStateException("BFF 전용 비밀값과 업무 서비스 내부 토큰 키는 달라야 합니다.");
             }
         }
-        return new BffLoginGatewayFilter(key, properties.getAllowedPeers());
+        return new BffLoginGatewayFilter(key, properties.getAllowedPeers(), mode);
     }
 }

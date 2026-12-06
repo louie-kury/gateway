@@ -19,6 +19,36 @@ class GatewayBffConfigurationTest {
             .withUserConfiguration(GatewayBffConfiguration.class)
             .withBean(GatewayAuthProperties.class);
 
+    @ParameterizedTest
+    @ValueSource(strings = {"local", "dev"})
+    void directLoginCanStartWithoutBffSecretsInDevelopment(String profile) {
+        context.withPropertyValues("spring.profiles.active=" + profile, "gateway.bff.login-mode=direct")
+                .run(application -> {
+                    assertThat(application).hasNotFailed();
+                    var exchange = MockServerWebExchange.from(MockServerHttpRequest
+                            .post("/auth-service/api/auth/login")
+                            .remoteAddress(new java.net.InetSocketAddress("192.0.2.99", 41234)));
+                    application.getBean(BffLoginGatewayFilter.class).filter(exchange, next -> {
+                        next.getResponse().setStatusCode(HttpStatus.NO_CONTENT);
+                        return Mono.empty();
+                    }).block();
+                    assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"default", "test", "prod", "production", "local,prod", "dev,production"})
+    void directLoginCannotBeEnabledOutsideDevelopmentOrAlongsideProduction(String profile) {
+        context.withPropertyValues("spring.profiles.active=" + profile, "gateway.bff.login-mode=direct")
+                .run(application -> assertThat(application).hasFailed());
+    }
+
+    @Test
+    void rejectsUnknownLoginModeInsteadOfDisablingBffChecks() {
+        context.withPropertyValues("spring.profiles.active=local", "gateway.bff.login-mode=unknown")
+                .run(application -> assertThat(application).hasFailed());
+    }
+
     @Test
     void missingBffConfigurationStartsButLoginIsUnavailable() {
         context.run(application -> {

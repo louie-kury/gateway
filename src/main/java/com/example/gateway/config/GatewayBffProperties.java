@@ -1,5 +1,6 @@
 package com.example.gateway.config;
 
+import com.example.gateway.adapter.in.web.BffLoginGatewayFilter.LoginMode;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -8,6 +9,15 @@ public class GatewayBffProperties {
 
     private String internalKey;
     private List<String> allowedPeers = List.of();
+    private LoginMode loginMode = LoginMode.BFF;
+
+    public LoginMode getLoginMode() {
+        return loginMode;
+    }
+
+    public void setLoginMode(LoginMode loginMode) {
+        this.loginMode = loginMode;
+    }
 
     public String getInternalKey() {
         return internalKey;
