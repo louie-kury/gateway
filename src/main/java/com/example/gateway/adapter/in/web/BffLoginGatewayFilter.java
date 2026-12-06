@@ -13,7 +13,6 @@ import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.server.PathContainer;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.util.StringUtils;
@@ -71,14 +70,14 @@ public class BffLoginGatewayFilter implements GlobalFilter, Ordered {
         if (login) {
             // 후속 서버의 경로 정규화로 우회하지 못하게 하며, 허용할 때는 원본 경로가 정확히 같아야 한다.
             if (!LOGIN_PATH.equals(request.getURI().getRawPath())) {
-                return reject(exchange, HttpStatus.FORBIDDEN);
+                return GatewayError.LOGIN_REQUEST_NOT_ALLOWED.writeTo(exchange);
             }
             if (loginMode == LoginMode.BFF && (expectedKey.length == 0 || allowedPeers.isEmpty())) {
-                return reject(exchange, HttpStatus.SERVICE_UNAVAILABLE);
+                return GatewayError.SERVICE_AUTH_UNAVAILABLE.writeTo(exchange);
             }
             var peer = request.getRemoteAddress();
             if (peer == null || peer.isUnresolved()) {
-                return reject(exchange, HttpStatus.FORBIDDEN);
+                return GatewayError.LOGIN_REQUEST_NOT_ALLOWED.writeTo(exchange);
             }
             if (loginMode == LoginMode.DIRECT) {
                 clientIp = peer.getAddress().getHostAddress();
@@ -87,11 +86,11 @@ public class BffLoginGatewayFilter implements GlobalFilter, Ordered {
                 clientIp = singleHeader(request, CLIENT_IP_HEADER);
                 if (!allowedPeers.contains(peer.getAddress()) || key == null
                         || !MessageDigest.isEqual(expectedKey, key.getBytes(StandardCharsets.UTF_8))) {
-                    return reject(exchange, HttpStatus.FORBIDDEN);
+                    return GatewayError.BFF_ACCESS_DENIED.writeTo(exchange);
                 }
             }
             if (ipLiteral(clientIp) == null) {
-                return reject(exchange, HttpStatus.FORBIDDEN);
+                return GatewayError.BFF_ACCESS_DENIED.writeTo(exchange);
             }
         }
         String forwardedClientIp = clientIp;
@@ -125,8 +124,4 @@ public class BffLoginGatewayFilter implements GlobalFilter, Ordered {
         }
     }
 
-    private static Mono<Void> reject(ServerWebExchange exchange, HttpStatus status) {
-        exchange.getResponse().setStatusCode(status);
-        return exchange.getResponse().setComplete();
-    }
 }

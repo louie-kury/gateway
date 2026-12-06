@@ -46,7 +46,8 @@ class SwaggerRoutingTests {
 		client.get().uri("/board-service/api/docs").exchange().expectStatus().isOk()
 				.expectBody().jsonPath("$.servers[0].url").isEqualTo("/board-service")
 				.jsonPath("$.paths['/api/boards'].get").exists();
-		client.get().uri("/missing-service/api/docs").exchange().expectStatus().isNotFound();
+		client.get().uri("/missing-service/api/docs").exchange().expectStatus().isNotFound()
+                .expectBody().jsonPath("$.code").isEqualTo("API_DOCS_NOT_FOUND");
 		client.get().uri("/board-service/api/docs/private").exchange().expectStatus().isUnauthorized();
 	}
 }

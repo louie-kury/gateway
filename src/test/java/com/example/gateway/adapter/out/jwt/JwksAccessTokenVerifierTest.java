@@ -45,7 +45,7 @@ class JwksAccessTokenVerifierTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"issuer", "missing-issuer", "audience", "missing-audience", "sub",
-            "blank-sub", "header-sub", "iat", "exp", "expired", "future-iat",
+            "blank-sub", "header-sub", "iat", "exp", "future-iat",
             "time-order", "kid", "blank-kid", "unknown-kid", "wrong-signature", "rs512"})
     void rejectsInvalidTokens(String problem) {
         var builder = token();
@@ -59,8 +59,6 @@ class JwksAccessTokenVerifierTest {
             case "header-sub" -> builder.subject("account\r\nforged");
             case "iat" -> builder.issuedAt(null);
             case "exp" -> builder.expiration(null);
-            case "expired" -> builder.issuedAt(Date.from(NOW.minusSeconds(900)))
-                    .expiration(Date.from(NOW.minusSeconds(31)));
             case "future-iat" -> builder.issuedAt(Date.from(NOW.plusSeconds(31)));
             case "time-order" -> builder.issuedAt(Date.from(NOW)).expiration(Date.from(NOW));
             case "kid" -> builder.header().keyId(null).and();
@@ -70,7 +68,33 @@ class JwksAccessTokenVerifierTest {
             case "rs512" -> builder.signWith(Jwts.SIG.RS512.keyPair().build().getPrivate(), Jwts.SIG.RS512);
             default -> throw new AssertionError(problem);
         }
-        StepVerifier.create(verifier.verify(builder.compact())).expectError(InvalidAccessTokenException.class).verify();
+        StepVerifier.create(verifier.verify(builder.compact())).expectErrorSatisfies(error ->
+                assertThat((InvalidAccessTokenException) error).extracting(InvalidAccessTokenException::reason)
+                        .isEqualTo(InvalidAccessTokenException.Reason.INVALID)).verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"expired", "wrong-signature", "issuer", "audience", "sub", "iat", "future-nbf"})
+    void distinguishesExpiryOnlyAfterValidatingTheSignedClaims(String problem) {
+        var builder = token().issuedAt(Date.from(NOW.minusSeconds(900)))
+                .expiration(Date.from(NOW.minusSeconds(31)));
+        switch (problem) {
+            case "wrong-signature" -> builder.signWith(Jwts.SIG.RS256.keyPair().build().getPrivate(), Jwts.SIG.RS256);
+            case "issuer" -> builder.issuer("other");
+            case "audience" -> builder.audience().clear().add("other").and();
+            case "sub" -> builder.subject(null);
+            case "iat" -> builder.issuedAt(null);
+            case "future-nbf" -> builder.notBefore(Date.from(NOW.plusSeconds(31)));
+            case "expired" -> {
+            }
+            default -> throw new AssertionError(problem);
+        }
+        var expected = problem.equals("expired")
+                ? InvalidAccessTokenException.Reason.EXPIRED : InvalidAccessTokenException.Reason.INVALID;
+        StepVerifier.create(verifier.verify(builder.compact())).expectErrorSatisfies(error -> {
+            assertThat(error).isInstanceOf(InvalidAccessTokenException.class);
+            assertThat(((InvalidAccessTokenException) error).reason()).isEqualTo(expected);
+        }).verify();
     }
 
     @ParameterizedTest
