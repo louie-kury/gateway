@@ -34,9 +34,9 @@ class AuthServiceRequestTest {
     private static final String NICKNAME = "/member-service/api/internal/nicknames/availability";
 
     @ParameterizedTest
-    @CsvSource({"PUT, profiles:create", "GET, nicknames:read"})
+    @CsvSource({"POST, profiles:create", "GET, nicknames:read"})
     void authenticatesOnlyTheRequiredScopeAndDropsCredentials(String method, String scope) {
-        var path = method.equals("PUT") ? PROFILE : NICKNAME + "?nickname=Hello";
+        var path = method.equals("POST") ? PROFILE : NICKNAME + "?nickname=Hello";
         var exchange = exchange(method, path, KEY);
         var forwarded = new AtomicReference<ServerWebExchange>();
         filter(KEY).filter(exchange, next -> {
@@ -70,21 +70,22 @@ class AuthServiceRequestTest {
             case "duplicate" -> new String[]{KEY, KEY};
             default -> new String[]{KEY + "," + KEY};
         };
-        assertRejected(filter(KEY), exchange("PUT", PROFILE, keys), HttpStatus.FORBIDDEN);
+        assertRejected(filter(KEY), exchange("POST", PROFILE, keys), HttpStatus.FORBIDDEN);
     }
 
     @Test
     void missingConfigurationDisablesOnlyInternalRequests() {
-        assertRejected(filter(null), exchange("PUT", PROFILE, KEY), HttpStatus.SERVICE_UNAVAILABLE);
+        assertRejected(filter(null), exchange("POST", PROFILE, KEY), HttpStatus.SERVICE_UNAVAILABLE);
     }
 
     @ParameterizedTest
     @CsvSource({
+            "PUT, /member-service/api/internal/profiles/550e8400-e29b-41d4-a716-446655440000",
             "DELETE, /member-service/api/internal/profiles/550e8400-e29b-41d4-a716-446655440000",
             "POST, /member-service/api/internal/nicknames/availability",
             "GET, /member-service/api/internal/unknown",
-            "PUT, /member-service/api/internal/profiles/not-a-uuid",
-            "PUT, /member-service/api/internal/profiles/550e8400-e29b-41d4-a716-446655440000/",
+            "POST, /member-service/api/internal/profiles/not-a-uuid",
+            "POST, /member-service/api/internal/profiles/550e8400-e29b-41d4-a716-446655440000/",
             "GET, /member-service/api/internal/nicknames/availability/",
             "GET, /member-service/api/internal;ignored/nicknames/availability",
             "GET, /member-service/api/%69nternal/nicknames/availability",
@@ -99,7 +100,7 @@ class AuthServiceRequestTest {
     @ParameterizedTest
     @ValueSource(strings = {"lb://board-service", "http://member-service", "missing"})
     void rejectsUntrustedRoutingTarget(String target) {
-        var exchange = exchange("PUT", PROFILE, KEY);
+        var exchange = exchange("POST", PROFILE, KEY);
         if (target.equals("missing")) {
             exchange.getAttributes().remove(GATEWAY_ROUTE_ATTR);
         } else {
@@ -132,7 +133,7 @@ class AuthServiceRequestTest {
     @CsvSource({"credentials, SERVICE_ACCESS_DENIED", "path, INTERNAL_API_ACCESS_DENIED",
             "configuration, SERVICE_AUTH_UNAVAILABLE", "route, SERVICE_ROUTING_UNAVAILABLE"})
     void explainsInternalRequestRejections(String problem, String code) {
-        var exchange = exchange(problem.equals("path") ? "DELETE" : "PUT", PROFILE, "wrong");
+        var exchange = exchange(problem.equals("path") ? "DELETE" : "POST", PROFILE, "wrong");
         if (problem.equals("route")) {
             exchange.getAttributes().remove(GATEWAY_ROUTE_ATTR);
         }

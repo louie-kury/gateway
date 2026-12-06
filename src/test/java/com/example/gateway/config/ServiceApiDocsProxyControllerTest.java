@@ -169,7 +169,7 @@ class ServiceApiDocsProxyControllerTest {
                   "serviceKey":{"type":"apiKey","in":"header","name":"X-Auth-Service-Key"}
                 }},"paths":{
                   "/api/members/me":{"get":{"parameters":[{"name":"example","in":"query"}]}},
-                  "/api/internal/profiles/{accountId}":{"put":{"security":[{"serviceKey":[]}]}}
+                  "/api/internal/profiles/{accountId}":{"post":{"security":[{"serviceKey":[]}]}}
                 }}
                 """;
         var client = WebClient.builder().exchangeFunction(request ->
@@ -181,7 +181,7 @@ class ServiceApiDocsProxyControllerTest {
         assertThat(document.at("/components/securitySchemes/serviceKey/name").asString()).isEqualTo("X-Auth-Service-Key");
         assertThat(document.at("/paths/~1api~1members~1me/get/security/0/gatewayBearer").isArray()).isTrue();
         assertThat(document.at("/paths/~1api~1members~1me/get/parameters/0/name").asString()).isEqualTo("example");
-        assertThat(document.at("/paths/~1api~1internal~1profiles~1{accountId}/put/security/0/serviceKey").isArray())
+        assertThat(document.at("/paths/~1api~1internal~1profiles~1{accountId}/post/security/0/serviceKey").isArray())
                 .isTrue();
     }
 

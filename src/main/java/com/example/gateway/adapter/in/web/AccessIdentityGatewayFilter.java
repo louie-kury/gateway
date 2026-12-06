@@ -107,7 +107,7 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         ServerHttpRequest request = exchange.getRequest();
         String path = request.getURI().getRawPath();
         String scope;
-        if (HttpMethod.PUT.equals(request.getMethod()) && CREATE_PROFILE_PATH.matcher(path).matches()) {
+        if (HttpMethod.POST.equals(request.getMethod()) && CREATE_PROFILE_PATH.matcher(path).matches()) {
             scope = "profiles:create";
         } else if (HttpMethod.GET.equals(request.getMethod()) && NICKNAME_PATH.equals(path)) {
             scope = "nicknames:read";

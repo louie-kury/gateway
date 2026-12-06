@@ -51,7 +51,7 @@ class AuthServiceRoutingTests {
                 assertThat(claims.getSubject()).isEqualTo("auth-service");
                 assertThat(request.requestHeaders().get("X-Account-Id")).isNull();
                 assertThat(request.requestHeaders().get("Authorization")).isNull();
-                if (request.method().name().equals("PUT")) {
+                if (request.method().name().equals("POST")) {
                     assertThat(request.uri()).isEqualTo("/api/internal/profiles/" + ACCOUNT);
                     assertThat(claims.get("scope")).isEqualTo("profiles:create");
                     return response.status(201).send(request.receive().retain());
@@ -93,7 +93,7 @@ class AuthServiceRoutingTests {
     void routesServiceRequestsAndPreservesUserProfileAuthentication(@Autowired ApplicationContext context) {
         var client = WebTestClient.bindToApplicationContext(context).build();
         String path = "/member-service/api/internal/profiles/" + ACCOUNT;
-        client.put().uri(path).header("X-Auth-Service-Key", SERVICE_KEY)
+        client.post().uri(path).header("X-Auth-Service-Key", SERVICE_KEY)
                 .header("X-Account-Id", "forged").header("X-Internal-Token", "forged")
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"nickname\":\"Hello\"}")
                 .exchange().expectStatus().isCreated().expectBody(String.class).isEqualTo("{\"nickname\":\"Hello\"}");
@@ -110,8 +110,10 @@ class AuthServiceRoutingTests {
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"statusMessage\":null}")
                 .exchange().expectStatus().isOk().expectBody(String.class).isEqualTo("{\"statusMessage\":null}");
         int calls = CALLS.get();
-        client.put().uri(path).header("Authorization", "Bearer " + user).exchange().expectStatus().isForbidden();
-        client.put().uri(path).header("X-Auth-Service-Key", "wrong").exchange().expectStatus().isForbidden();
+        client.put().uri(path).header("X-Auth-Service-Key", SERVICE_KEY)
+                .exchange().expectStatus().isForbidden();
+        client.post().uri(path).header("Authorization", "Bearer " + user).exchange().expectStatus().isForbidden();
+        client.post().uri(path).header("X-Auth-Service-Key", "wrong").exchange().expectStatus().isForbidden();
         client.get().uri("/member-service/api/members/me").header("X-Auth-Service-Key", SERVICE_KEY)
                 .exchange().expectStatus().isUnauthorized();
         assertThat(CALLS.get()).isEqualTo(calls);
