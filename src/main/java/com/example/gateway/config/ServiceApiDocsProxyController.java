@@ -92,7 +92,7 @@ public class ServiceApiDocsProxyController {
                 var security = definition.putArray("security");
                 if (AccessIdentityGatewayFilter.requiresAccessToken(
                         HttpMethod.valueOf(operation.getKey().toUpperCase(Locale.ROOT)),
-                        "/" + serviceId + path.getKey())) {
+                        "/" + serviceId + path.getKey().replaceAll("\\{[^/{}]+\\}", "example"))) {
                     security.addObject().putArray("gatewayBearer");
                 }
             }

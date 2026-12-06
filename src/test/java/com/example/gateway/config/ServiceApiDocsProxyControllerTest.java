@@ -74,6 +74,34 @@ class ServiceApiDocsProxyControllerTest {
                 .isTrue();
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "board-service, get, /api/posts, false",
+            "board-service, get, /api/posts/42, false",
+            "board-service, get, /api/posts/{postId}, false",
+            "board-service, get, /api/posts/{postUuid}, false",
+            "board-service, patch, /api/posts/{postId}, true",
+            "board-service, delete, /api/posts/{postId}, true",
+            "board-service, get, /api/posts/{postId}/comments, true",
+            "member-service, get, /api/posts/{postId}, true"
+    })
+    void documentsPublicPostPathsWithoutRemovingProtectionFromOtherOperations(
+            String serviceId, String method, String path, boolean protectedOperation) {
+        String spec = """
+                {"openapi":"3.0.1","security":[{"oldBearer":[]}],"paths":{"%s":{"%s":{}}}}
+                """.formatted(path, method);
+        var client = WebClient.builder().exchangeFunction(request ->
+                Mono.just(ClientResponse.create(HttpStatus.OK).body(spec).build()));
+        var response = new ServiceApiDocsProxyController(client, catalog(serviceId)).apiDocs(serviceId).block();
+        var document = JsonMapper.builder().build().readTree(response.getBody());
+        var security = document.get("paths").get(path).get(method).get("security");
+        assertThat(security.isArray()).isTrue();
+        assertThat(security.size()).isEqualTo(protectedOperation ? 1 : 0);
+        if (protectedOperation) {
+            assertThat(security.get(0).get("gatewayBearer").isArray()).isTrue();
+        }
+    }
+
     @Test
     void publicLoginDoesNotInheritTheServiceDocumentsBearerRequirement() {
         String spec = """
