@@ -7,7 +7,7 @@ spring:
   application:
     name: gateway
   profiles:
-    active: local
+    default: local
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -115,6 +115,7 @@ gateway:
   auth-service:
     key: ${GATEWAY_AUTH_SERVICE_KEY:}
   bff:
+    login-mode: ${GATEWAY_BFF_LOGIN_MODE:bff}
     internal-key: ${GATEWAY_BFF_INTERNAL_KEY:}
     allowed-peers: ${GATEWAY_BFF_ALLOWED_PEERS:}
   auth:

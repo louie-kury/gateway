@@ -26,6 +26,48 @@ class BffLoginGatewayFilterTest {
             KEY, List.of("192.0.2.10", "2001:db8::10"));
 
     @ParameterizedTest
+    @ValueSource(strings = {"192.0.2.99", "2001:db8::99"})
+    void directLoginUsesTheActualRemotePeerAndDiscardsSpoofedHeaders(String peer) {
+        var direct = new BffLoginGatewayFilter(null, List.of(), BffLoginGatewayFilter.LoginMode.DIRECT);
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.post(PATH)
+                .remoteAddress(new InetSocketAddress(peer, 41234))
+                .header(BffLoginGatewayFilter.BFF_KEY_HEADER, "forged", "duplicate")
+                .header(BffLoginGatewayFilter.CLIENT_IP_HEADER, "198.51.100.42", "198.51.100.43")
+                .header("X-Forwarded-For", "198.51.100.44")
+                .header("Forwarded", "for=198.51.100.45")
+                .body("credentials"));
+        var forwarded = new AtomicReference<ServerWebExchange>();
+        direct.filter(exchange, next -> {
+            forwarded.set(next);
+            return Mono.empty();
+        }).block();
+        var request = forwarded.get().getRequest();
+        assertThat(request.getHeaders().get(BffLoginGatewayFilter.CLIENT_IP_HEADER))
+                .containsExactly(exchange.getRequest().getRemoteAddress().getAddress().getHostAddress());
+        assertThat(request.getHeaders().get(BffLoginGatewayFilter.BFF_KEY_HEADER)).isNull();
+        assertThat(request.getURI()).isEqualTo(exchange.getRequest().getURI());
+        assertThat(request.getMethod()).isEqualTo(HttpMethod.POST);
+        StepVerifier.create(org.springframework.core.io.buffer.DataBufferUtils.join(request.getBody()))
+                .assertNext(buffer -> {
+                    assertThat(buffer.toString(java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("credentials");
+                    org.springframework.core.io.buffer.DataBufferUtils.release(buffer);
+                }).verifyComplete();
+    }
+
+    @Test
+    void directLoginStillRejectsMissingPeerAndNonCanonicalPaths() {
+        var direct = new BffLoginGatewayFilter(null, List.of(), BffLoginGatewayFilter.LoginMode.DIRECT);
+        for (var request : List.of(MockServerHttpRequest.post(PATH),
+                MockServerHttpRequest.post(PATH + "/").remoteAddress(new InetSocketAddress("192.0.2.99", 41234)),
+                MockServerHttpRequest.post(PATH)
+                        .remoteAddress(InetSocketAddress.createUnresolved("client.invalid", 41234)))) {
+            var exchange = MockServerWebExchange.from(request);
+            direct.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
+            assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"198.51.100.42", "2001:db8::42", "2001:0db8:0:0:0:0:0:42", "::ffff:192.0.2.42"})
     void forwardsOneValidatedIpAndRemovesTheBffKey(String ip) {
         var exchange = MockServerWebExchange.from(login(KEY, ip).body("payload"));

@@ -22,13 +22,23 @@ import reactor.core.publisher.Mono;
 
 public class BffLoginGatewayFilter implements GlobalFilter, Ordered {
 
+    public enum LoginMode {
+        BFF, DIRECT
+    }
+
     public static final String BFF_KEY_HEADER = "X-BFF-Internal-Key";
     public static final String CLIENT_IP_HEADER = "X-Client-IP";
     private static final String LOGIN_PATH = "/auth-service/api/auth/login";
     private final byte[] expectedKey;
     private final Set<InetAddress> allowedPeers;
+    private final LoginMode loginMode;
 
     public BffLoginGatewayFilter(String key, List<String> allowedPeers) {
+        this(key, allowedPeers, LoginMode.BFF);
+    }
+
+    public BffLoginGatewayFilter(String key, List<String> allowedPeers, LoginMode loginMode) {
+        this.loginMode = java.util.Objects.requireNonNull(loginMode);
         this.expectedKey = key == null || key.isBlank() ? new byte[0] : key.getBytes(StandardCharsets.UTF_8);
         var addresses = new HashSet<InetAddress>();
         for (String peer : allowedPeers) {
@@ -57,27 +67,38 @@ public class BffLoginGatewayFilter implements GlobalFilter, Ordered {
                 StringUtils.tokenizeToStringArray(decodedPath, "/", false, true)));
         boolean login = HttpMethod.POST.equals(request.getMethod())
                 && LOGIN_PATH.equals(normalizedPath);
+        String clientIp = null;
         if (login) {
             // 후속 서버의 경로 정규화로 우회하지 못하게 하며, 허용할 때는 원본 경로가 정확히 같아야 한다.
             if (!LOGIN_PATH.equals(request.getURI().getRawPath())) {
                 return reject(exchange, HttpStatus.FORBIDDEN);
             }
-            if (expectedKey.length == 0 || allowedPeers.isEmpty()) {
+            if (loginMode == LoginMode.BFF && (expectedKey.length == 0 || allowedPeers.isEmpty())) {
                 return reject(exchange, HttpStatus.SERVICE_UNAVAILABLE);
             }
             var peer = request.getRemoteAddress();
-            String key = singleHeader(request, BFF_KEY_HEADER);
-            String clientIp = singleHeader(request, CLIENT_IP_HEADER);
-            if (peer == null || peer.isUnresolved() || !allowedPeers.contains(peer.getAddress()) || key == null
-                    || !MessageDigest.isEqual(expectedKey, key.getBytes(StandardCharsets.UTF_8))
-                    || ipLiteral(clientIp) == null) {
+            if (peer == null || peer.isUnresolved()) {
+                return reject(exchange, HttpStatus.FORBIDDEN);
+            }
+            if (loginMode == LoginMode.DIRECT) {
+                clientIp = peer.getAddress().getHostAddress();
+            } else {
+                String key = singleHeader(request, BFF_KEY_HEADER);
+                clientIp = singleHeader(request, CLIENT_IP_HEADER);
+                if (!allowedPeers.contains(peer.getAddress()) || key == null
+                        || !MessageDigest.isEqual(expectedKey, key.getBytes(StandardCharsets.UTF_8))) {
+                    return reject(exchange, HttpStatus.FORBIDDEN);
+                }
+            }
+            if (ipLiteral(clientIp) == null) {
                 return reject(exchange, HttpStatus.FORBIDDEN);
             }
         }
+        String forwardedClientIp = clientIp;
         ServerHttpRequest forwarded = request.mutate().headers(headers -> {
             headers.remove(BFF_KEY_HEADER);
             if (login) {
-                headers.set(CLIENT_IP_HEADER, singleHeader(request, CLIENT_IP_HEADER));
+                headers.set(CLIENT_IP_HEADER, forwardedClientIp);
             }
         }).build();
         return chain.filter(exchange.mutate().request(forwarded).build());
