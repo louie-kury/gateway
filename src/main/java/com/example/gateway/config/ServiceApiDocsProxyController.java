@@ -1,16 +1,24 @@
 package com.example.gateway.config;
 
 import com.example.gateway.adapter.in.web.AccessIdentityGatewayFilter;
+import com.example.gateway.adapter.in.web.GatewayError;
+import java.io.IOException;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.TimeoutException;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
+import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -36,19 +44,52 @@ public class ServiceApiDocsProxyController {
 		this.catalog = catalog;
 	}
 
-	@GetMapping("/{serviceId}/api/docs")
-	public Mono<ResponseEntity<String>> apiDocs(@PathVariable String serviceId) {
-		String normalized = serviceId.toLowerCase(Locale.ROOT);
-		if (!catalog.serviceIds().contains(normalized)) {
-			return Mono.just(ResponseEntity.notFound().build());
-		}
-		return webClient.get()
-				.uri("http://" + normalized + "/api/docs")
-				.retrieve()
-				.bodyToMono(String.class)
-				.map(body -> ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(withGatewayServer(body, normalized)))
-				.onErrorResume(exception -> Mono.just(ResponseEntity.notFound().build()));
-	}
+    @GetMapping("/{serviceId}/api/docs")
+    public Mono<ResponseEntity<String>> apiDocs(@PathVariable String serviceId) {
+        String normalized = serviceId.toLowerCase(Locale.ROOT);
+        if (!catalog.serviceIds().contains(normalized)) {
+            return Mono.just(GatewayError.API_DOCS_NOT_FOUND.response());
+        }
+        return webClient.get().uri("http://" + normalized + "/api/docs")
+                .exchangeToMono(response -> {
+                    if (response.statusCode().is2xxSuccessful()) {
+                        return response.bodyToMono(String.class)
+                                .map(body -> ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
+                                        .body(withGatewayServer(body, normalized)))
+                                .defaultIfEmpty(GatewayError.API_DOCS_BAD_GATEWAY.response());
+                    }
+                    return response.releaseBody().thenReturn(docsError(response.statusCode()).response());
+                })
+                .timeout(Duration.ofSeconds(5))
+                .onErrorResume(ServiceApiDocsProxyController::isTimeout,
+                        error -> Mono.just(GatewayError.API_DOCS_TIMEOUT.response()))
+                .onErrorResume(WebClientRequestException.class,
+                        error -> Mono.just(GatewayError.API_DOCS_UNAVAILABLE.response()))
+                .onErrorResume(WebClientResponseException.class,
+                        error -> Mono.just(docsError(error.getStatusCode()).response()))
+                .onErrorResume(IOException.class, error -> Mono.just(GatewayError.API_DOCS_BAD_GATEWAY.response()))
+                .onErrorResume(DataBufferLimitException.class,
+                        error -> Mono.just(GatewayError.API_DOCS_BAD_GATEWAY.response()));
+    }
+
+    private static GatewayError docsError(HttpStatusCode status) {
+        return switch (status.value()) {
+            case 404 -> GatewayError.API_DOCS_NOT_FOUND;
+            case 503 -> GatewayError.API_DOCS_UNAVAILABLE;
+            case 504 -> GatewayError.API_DOCS_TIMEOUT;
+            default -> GatewayError.API_DOCS_BAD_GATEWAY;
+        };
+    }
+
+    private static boolean isTimeout(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof TimeoutException || cause instanceof io.netty.handler.timeout.TimeoutException
+                    || cause instanceof io.netty.channel.ConnectTimeoutException) {
+                return true;
+            }
+        }
+        return false;
+    }
 
 	private String withGatewayServer(String body, String serviceId) {
 		try {

@@ -3,6 +3,7 @@ package com.example.gateway.adapter.in.web;
 import java.nio.charset.StandardCharsets;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
@@ -20,7 +21,11 @@ public enum GatewayError {
     AUTH_SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,
             "로그인 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     SERVICE_ROUTING_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE,
-            "요청을 처리할 서비스 정보를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+            "요청을 처리할 서비스 정보를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    API_DOCS_NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 서비스의 API 문서를 찾을 수 없습니다."),
+    API_DOCS_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "API 문서 서비스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    API_DOCS_BAD_GATEWAY(HttpStatus.BAD_GATEWAY, "API 문서 서비스에서 정상적인 응답을 받지 못했습니다."),
+    API_DOCS_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "API 문서 조회 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.");
 
     private final HttpStatus status;
     private final byte[] body;
@@ -35,5 +40,10 @@ public enum GatewayError {
         exchange.getResponse().setStatusCode(status);
         exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
         return exchange.getResponse().writeWith(Mono.just(exchange.getResponse().bufferFactory().wrap(body)));
+    }
+
+    public ResponseEntity<String> response() {
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON)
+                .body(new String(body, StandardCharsets.UTF_8));
     }
 }
