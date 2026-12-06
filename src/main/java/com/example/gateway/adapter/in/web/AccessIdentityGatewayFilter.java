@@ -156,15 +156,18 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     }
 
     static boolean requiresAccessToken(ServerHttpRequest request) {
-        String path = request.getURI().getRawPath();
+        return requiresAccessToken(request.getMethod(), request.getURI().getRawPath());
+    }
+
+    public static boolean requiresAccessToken(HttpMethod method, String path) {
         if (isPublicInfrastructure(path)) {
             return false;
         }
-        if (HttpMethod.GET.equals(request.getMethod())
+        if (HttpMethod.GET.equals(method)
                 && ("/board-service/api/boards".equals(path) || PUBLIC_POST_PATH.matcher(path).matches())) {
             return false;
         }
-        if (HttpMethod.POST.equals(request.getMethod())
+        if (HttpMethod.POST.equals(method)
                 && PUBLIC_AUTH_POST_PATHS.contains(path)) {
             return false;
         }

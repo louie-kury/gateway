@@ -51,6 +51,45 @@ class ServiceApiDocsProxyControllerTest {
 		assertThat(response.getBody()).isNull();
 	}
 
+    @Test
+    void addsBearerOnlyToProtectedOperationsAndPreservesInternalServiceCredentials() {
+        String spec = """
+                {"openapi":"3.0.1","components":{"securitySchemes":{
+                  "serviceKey":{"type":"apiKey","in":"header","name":"X-Auth-Service-Key"}
+                }},"paths":{
+                  "/api/members/me":{"get":{"parameters":[{"name":"example","in":"query"}]}},
+                  "/api/internal/profiles/{accountId}":{"put":{"security":[{"serviceKey":[]}]}}
+                }}
+                """;
+        var client = WebClient.builder().exchangeFunction(request ->
+                Mono.just(ClientResponse.create(HttpStatus.OK).body(spec).build()));
+        var response = new ServiceApiDocsProxyController(client, catalog("member-service"))
+                .apiDocs("member-service").block();
+        var document = JsonMapper.builder().build().readTree(response.getBody());
+        assertThat(document.at("/components/securitySchemes/gatewayBearer/scheme").asString()).isEqualTo("bearer");
+        assertThat(document.at("/components/securitySchemes/serviceKey/name").asString()).isEqualTo("X-Auth-Service-Key");
+        assertThat(document.at("/paths/~1api~1members~1me/get/security/0/gatewayBearer").isArray()).isTrue();
+        assertThat(document.at("/paths/~1api~1members~1me/get/parameters/0/name").asString()).isEqualTo("example");
+        assertThat(document.at("/paths/~1api~1internal~1profiles~1{accountId}/put/security/0/serviceKey").isArray())
+                .isTrue();
+    }
+
+    @Test
+    void publicLoginDoesNotInheritTheServiceDocumentsBearerRequirement() {
+        String spec = """
+                {"openapi":"3.0.1","security":[{"oldBearer":[]}],"paths":{
+                  "/api/auth/login":{"post":{}}, "/api/auth/signup/email/code":{"post":{}}
+                }}
+                """;
+        var client = WebClient.builder().exchangeFunction(request ->
+                Mono.just(ClientResponse.create(HttpStatus.OK).body(spec).build()));
+        var response = new ServiceApiDocsProxyController(client, catalog("auth-service"))
+                .apiDocs("auth-service").block();
+        var document = JsonMapper.builder().build().readTree(response.getBody());
+        assertThat(document.at("/paths/~1api~1auth~1login/post/security").isEmpty()).isTrue();
+        assertThat(document.at("/paths/~1api~1auth~1signup~1email~1code/post/security").isEmpty()).isTrue();
+    }
+
 	private static ServiceApiDocsCatalog catalog(String serviceId) {
 		var discovery = mock(DiscoveryClient.class);
 		when(discovery.getServices()).thenReturn(List.of(serviceId));

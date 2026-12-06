@@ -33,6 +33,44 @@ public class SwaggerUiConfiguration {
 
 		String initializer = """
 				window.onload = function() {
+				  var accessToken = null;
+				  function sharedBearerPlugin() {
+				    return { statePlugins: { auth: { wrapActions: {
+				      authorize: function(originalAction) {
+				        return function(payload) {
+				          if (payload.gatewayBearer && typeof payload.gatewayBearer.value === 'string') {
+				            accessToken = payload.gatewayBearer.value.trim();
+				          }
+				          return originalAction(payload);
+				        };
+				      },
+				      logout: function(originalAction) {
+				        return function(names) {
+				          if (names.indexOf('gatewayBearer') >= 0) { accessToken = null; }
+				          return originalAction(names);
+				        };
+				      }
+				    } } } };
+				  }
+				  function authorizeGatewayRequest(request) {
+				    var url = new URL(request.url, window.location.href);
+				    if (url.origin !== window.location.origin) {
+				      if (request.headers) {
+				        delete request.headers.Authorization;
+				        delete request.headers.authorization;
+				      }
+				      return request;
+				    }
+				    if (accessToken && url.origin === window.location.origin
+				        && /^\\/[a-z][a-z0-9-]*-service\\/api\\//.test(url.pathname)
+				        && !/\\/api\\/docs(?:\\/|$)/.test(url.pathname)
+				        && url.pathname !== '/auth-service/api/auth/login') {
+				      request.headers = request.headers || {};
+				      delete request.headers.authorization;
+				      request.headers.Authorization = 'Bearer ' + accessToken;
+				    }
+				    return request;
+				  }
 				  fetch('/swagger-services-config')
 				    .then(function(response) { return response.json(); })
 				    .then(function(config) {
@@ -44,8 +82,11 @@ public class SwaggerUiConfiguration {
 				          SwaggerUIStandalonePreset
 				        ],
 				        plugins: [
-				          SwaggerUIBundle.plugins.DownloadUrl
+				          SwaggerUIBundle.plugins.DownloadUrl,
+				          sharedBearerPlugin
 				        ],
+				        persistAuthorization: false,
+				        requestInterceptor: authorizeGatewayRequest,
 				        layout: 'StandaloneLayout',
 				        validatorUrl: null
 				      };
