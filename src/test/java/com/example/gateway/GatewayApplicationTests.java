@@ -228,7 +228,26 @@ class GatewayApplicationTests {
         WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build()
                 .get().uri("/member-service/api/members/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer a!aa.e30.signature")
-                .exchange().expectStatus().isUnauthorized();
+                .exchange().expectStatus().isUnauthorized()
+                .expectBody().jsonPath("$.code").isEqualTo("ACCESS_TOKEN_INVALID")
+                .jsonPath("$.message").isEqualTo("로그인 정보를 확인할 수 없습니다. 다시 로그인해 주세요.");
+    }
+
+    @Test
+    void expiredTokenExplainsThatLoginIsRequiredAgainOverHttp() {
+        String token = Jwts.builder().header().keyId("test-key").and()
+                .subject("account-uuid").issuer(authProperties.getIssuer())
+                .audience().add(authProperties.getAudience()).and()
+                .issuedAt(Date.from(Instant.now().minusSeconds(900)))
+                .expiration(Date.from(Instant.now().minusSeconds(60)))
+                .signWith(KEY.getPrivate(), Jwts.SIG.RS256).compact();
+        WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build()
+                .get().uri("/member-service/api/members/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .exchange().expectStatus().isUnauthorized()
+                .expectHeader().contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .expectBody().jsonPath("$.code").isEqualTo("ACCESS_TOKEN_EXPIRED")
+                .jsonPath("$.message").isEqualTo("로그인이 만료되었습니다. 다시 로그인해 주세요.");
     }
 
     private String accessToken() {

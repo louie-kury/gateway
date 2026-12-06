@@ -30,6 +30,7 @@ import org.springframework.cloud.gateway.route.Route;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.server.ServerWebExchange;
@@ -145,6 +146,9 @@ class AccessIdentityGatewayFilterTest {
 
         assertThat(forwarded.get()).isNull();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_JSON);
+        assertThat(exchange.getResponse().getBodyAsString().block())
+                .isEqualTo("{\"code\":\"LOGIN_REQUIRED\",\"message\":\"로그인이 필요합니다.\"}");
     }
 
     @Test
@@ -199,6 +203,8 @@ class AccessIdentityGatewayFilterTest {
 
         assertThat(forwarded.get()).isNull();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getBodyAsString().block())
+                .isEqualTo("{\"code\":\"ACCESS_TOKEN_REVOKED\",\"message\":\"종료된 로그인입니다. 다시 로그인해 주세요.\"}");
     }
 
     @Test
@@ -253,6 +259,9 @@ class AccessIdentityGatewayFilterTest {
         routeTo(exchange, "lb://media-service");
         filter.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(exchange.getResponse().getBodyAsString().block()).isEqualTo(
+                "{\"code\":\"AUTH_SERVICE_UNAVAILABLE\","
+                        + "\"message\":\"로그인 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.\"}");
     }
 
     @Test
@@ -266,6 +275,24 @@ class AccessIdentityGatewayFilterTest {
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
+    @ParameterizedTest
+    @CsvSource({"INVALID, ACCESS_TOKEN_INVALID, 로그인 정보를 확인할 수 없습니다. 다시 로그인해 주세요.",
+            "EXPIRED, ACCESS_TOKEN_EXPIRED, 로그인이 만료되었습니다. 다시 로그인해 주세요.",
+            "REVOKED, ACCESS_TOKEN_REVOKED, 종료된 로그인입니다. 다시 로그인해 주세요."})
+    void explainsTheAuthenticationFailureWithoutForwarding(InvalidAccessTokenException.Reason reason,
+            String code, String message) {
+        var filter = new AccessIdentityGatewayFilter((token, targetService) ->
+                Mono.error(new InvalidAccessTokenException(reason)), UNEXPECTED_SERVICE_AUTHENTICATION);
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/member-service/api/members/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer input"));
+        routeTo(exchange, "lb://member-service");
+        filter.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_JSON);
+        assertThat(exchange.getResponse().getBodyAsString().block())
+                .isEqualTo("{\"code\":\"" + code + "\",\"message\":\"" + message + "\"}");
+    }
+
     @Test
     void rejectsDuplicateAuthorizationHeadersBeforeAuthentication() {
         var filter = new AccessIdentityGatewayFilter((token, targetService) ->
@@ -275,6 +302,7 @@ class AccessIdentityGatewayFilterTest {
         routeTo(exchange, "lb://media-service");
         filter.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("\"code\":\"ACCESS_TOKEN_INVALID\"");
     }
     @ParameterizedTest
     @ValueSource(strings = {"", "http://media-service", "lb:/missing"})

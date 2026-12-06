@@ -128,6 +128,23 @@ class AuthServiceRequestTest {
         }, new AuthenticateAuthService(key, issuer));
     }
 
+    @ParameterizedTest
+    @CsvSource({"credentials, SERVICE_ACCESS_DENIED", "path, INTERNAL_API_ACCESS_DENIED",
+            "configuration, SERVICE_AUTH_UNAVAILABLE", "route, SERVICE_ROUTING_UNAVAILABLE"})
+    void explainsInternalRequestRejections(String problem, String code) {
+        var exchange = exchange(problem.equals("path") ? "DELETE" : "PUT", PROFILE, "wrong");
+        if (problem.equals("route")) {
+            exchange.getAttributes().remove(GATEWAY_ROUTE_ATTR);
+        }
+        filter(problem.equals("configuration") ? null : KEY).filter(exchange,
+                next -> Mono.error(new AssertionError("must not forward"))).block();
+        assertThat(exchange.getResponse().getHeaders().getContentType())
+                .isEqualTo(org.springframework.http.MediaType.APPLICATION_JSON);
+        assertThat(exchange.getResponse().getBodyAsString().block())
+                .contains("\"code\":\"" + code + "\"", "\"message\":")
+                .doesNotContain(KEY, SECRET, "wrong");
+    }
+
     private static MockServerWebExchange exchange(String method, String path, String... keys) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest
                 .method(HttpMethod.valueOf(method), URI.create(path))

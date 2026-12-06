@@ -28,7 +28,7 @@ public class AuthenticateRequestService implements AuthenticateRequestUseCase {
                         ? Mono.just(false) : revokedTokens.isRevoked(identity.tokenId()))
                         .map(revoked -> {
                             if (Boolean.TRUE.equals(revoked)) {
-                                throw new InvalidAccessTokenException();
+                                throw new InvalidAccessTokenException(InvalidAccessTokenException.Reason.REVOKED);
                             }
                             return new ForwardedIdentity(
                                     identity.accountId(),

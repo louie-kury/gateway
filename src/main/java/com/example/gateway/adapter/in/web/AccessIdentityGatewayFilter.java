@@ -8,7 +8,6 @@ import com.example.gateway.application.domain.model.InvalidServiceCredentialExce
 import com.example.gateway.application.domain.model.ServiceAuthenticationUnavailableException;
 import com.example.gateway.application.port.in.AuthenticateAuthServiceUseCase;
 import com.example.gateway.application.port.in.AuthenticateRequestUseCase;
-import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -20,8 +19,6 @@ import org.springframework.cloud.gateway.route.Route;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.server.PathContainer;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
@@ -78,22 +75,25 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
             return chain.filter(withoutClientIdentity(exchange, null, null));
         }
         var authorization = request.getHeaders().get(HttpHeaders.AUTHORIZATION);
-        String token = authorization == null || authorization.size() != 1
+        if (authorization == null) {
+            return GatewayError.LOGIN_REQUIRED.writeTo(exchange);
+        }
+        String token = authorization.size() != 1
                 ? null : bearerToken(authorization.get(0));
         if (token == null) {
-            return unauthorized(exchange);
+            return GatewayError.ACCESS_TOKEN_INVALID.writeTo(exchange);
         }
         Route route = exchange.getAttribute(GATEWAY_ROUTE_ATTR);
         String targetService = route != null && "lb".equals(route.getUri().getScheme())
                 ? route.getUri().getHost() : null;
         if (targetService == null || targetService.isBlank()) {
-            return unavailable(exchange);
+            return GatewayError.SERVICE_ROUTING_UNAVAILABLE.writeTo(exchange);
         }
         return authenticateRequest.authenticate(token, targetService)
                 .onErrorResume(InvalidAccessTokenException.class,
-                        error -> unauthorized(exchange).then(Mono.empty()))
+                        error -> tokenError(error).writeTo(exchange).then(Mono.empty()))
                 .onErrorResume(AccessTokenVerificationUnavailableException.class,
-                        error -> unavailable(exchange).then(Mono.empty()))
+                        error -> GatewayError.AUTH_SERVICE_UNAVAILABLE.writeTo(exchange).then(Mono.empty()))
                 .flatMap(identity -> {
                     log.info("사용자 키 전달: 액세스 토큰 sub={} 를 X-Account-Id 와 서명한 X-Internal-Token 으로 바꿔 "
                                     + "{} {} 에 전달",
@@ -112,12 +112,12 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         } else if (HttpMethod.GET.equals(request.getMethod()) && NICKNAME_PATH.equals(path)) {
             scope = "nicknames:read";
         } else {
-            return forbidden(exchange);
+            return GatewayError.INTERNAL_API_ACCESS_DENIED.writeTo(exchange);
         }
         Route route = exchange.getAttribute(GATEWAY_ROUTE_ATTR);
         if (route == null || !"lb".equals(route.getUri().getScheme())
                 || !"member-service".equals(route.getUri().getHost())) {
-            return unavailable(exchange);
+            return GatewayError.SERVICE_ROUTING_UNAVAILABLE.writeTo(exchange);
         }
         var values = request.getHeaders().get(AUTH_SERVICE_KEY_HEADER);
         String key = values != null && values.size() == 1 ? values.get(0) : null;
@@ -125,9 +125,9 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         try {
             internalToken = authenticateAuthService.authenticate(key, scope);
         } catch (InvalidServiceCredentialException exception) {
-            return forbidden(exchange);
+            return GatewayError.SERVICE_ACCESS_DENIED.writeTo(exchange);
         } catch (ServiceAuthenticationUnavailableException exception) {
-            return unavailable(exchange);
+            return GatewayError.SERVICE_AUTH_UNAVAILABLE.writeTo(exchange);
         }
         ServerWebExchange forwarded = withoutClientIdentity(exchange, null, internalToken);
         // 서비스 요청에는 사용자 Access Token을 전달하지 않는다.
@@ -148,11 +148,6 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
 
     private static boolean internalPath(String path) {
         return MEMBER_INTERNAL_PATH.equals(path) || path.startsWith(MEMBER_INTERNAL_PATH + "/");
-    }
-
-    private static Mono<Void> forbidden(ServerWebExchange exchange) {
-        exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
-        return exchange.getResponse().setComplete();
     }
 
     static boolean requiresAccessToken(ServerHttpRequest request) {
@@ -209,16 +204,11 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         return exchange.mutate().request(request).build();
     }
 
-    private static Mono<Void> unauthorized(ServerWebExchange exchange) {
-        byte[] body = "{\"code\":\"UNAUTHORIZED\",\"message\":\"인증이 필요합니다.\"}"
-                .getBytes(StandardCharsets.UTF_8);
-        exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
-        exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        return exchange.getResponse().writeWith(Mono.just(exchange.getResponse().bufferFactory().wrap(body)));
-    }
-
-    private static Mono<Void> unavailable(ServerWebExchange exchange) {
-        exchange.getResponse().setStatusCode(HttpStatus.SERVICE_UNAVAILABLE);
-        return exchange.getResponse().setComplete();
+    private static GatewayError tokenError(InvalidAccessTokenException exception) {
+        return switch (exception.reason()) {
+            case EXPIRED -> GatewayError.ACCESS_TOKEN_EXPIRED;
+            case REVOKED -> GatewayError.ACCESS_TOKEN_REVOKED;
+            case INVALID -> GatewayError.ACCESS_TOKEN_INVALID;
+        };
     }
 }

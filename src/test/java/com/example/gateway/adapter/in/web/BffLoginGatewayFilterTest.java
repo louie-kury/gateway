@@ -177,6 +177,9 @@ class BffLoginGatewayFilterTest {
             var exchange = MockServerWebExchange.from(login());
             unconfigured.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
             assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(exchange.getResponse().getBodyAsString().block()).isEqualTo(
+                    "{\"code\":\"SERVICE_AUTH_UNAVAILABLE\","
+                            + "\"message\":\"서비스 인증 설정이 준비되지 않아 요청을 처리할 수 없습니다.\"}");
         }
     }
 
@@ -208,6 +211,19 @@ class BffLoginGatewayFilterTest {
         var exchange = MockServerWebExchange.from(request);
         filter.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(status);
-        assertThat(exchange.getResponse().getBodyAsString().block()).isEmpty();
+        assertThat(exchange.getResponse().getHeaders().getContentType())
+                .isEqualTo(org.springframework.http.MediaType.APPLICATION_JSON);
+        String body = exchange.getResponse().getBodyAsString().block();
+        assertThat(body).contains("\"code\":").contains("\"message\":")
+                .doesNotContain(KEY, "192.0.2.10", "198.51.100.42");
+    }
+
+    @Test
+    void explainsRejectedBffCredentialsWithoutExposingTheirValues() {
+        var exchange = MockServerWebExchange.from(login("wrong", "198.51.100.42"));
+        filter.filter(exchange, next -> Mono.error(new AssertionError("must not forward"))).block();
+        assertThat(exchange.getResponse().getBodyAsString().block()).isEqualTo(
+                "{\"code\":\"BFF_ACCESS_DENIED\","
+                        + "\"message\":\"허용된 로그인 요청이 아닙니다. 서비스 관리자에게 문의해 주세요.\"}");
     }
 }
