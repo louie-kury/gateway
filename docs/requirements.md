@@ -180,7 +180,7 @@ Auth #40의 가입 연동은 후속 작업이며, 사용자 프로필 GET·PATCH
 
 | 메서드·외부 경로 | 내부 JWT scope |
 | --- | --- |
-| `PUT /member-service/api/internal/profiles/{accountId}` | `profiles:create` |
+| `POST /member-service/api/internal/profiles/{accountId}` | `profiles:create` |
 | `GET /member-service/api/internal/nicknames/availability?nickname=Hello` | `nicknames:read` |
 
 - Auth는 각 요청의 `X-Auth-Service-Key`에 전용 비밀값 하나를 전달한다. Gateway 설정은
