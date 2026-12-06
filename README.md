@@ -17,16 +17,41 @@
 
 내 PC의 PowerShell에서 저장소 루트를 기준으로 실행한다. Java toolchain과 의존성은 `build.gradle`, Gradle 실행 환경은 Wrapper를 확인한다. 예시 설정은 Auth 개발 계약의 RS256/JWKS 검증용이다. 내 PC에서는 실제 접근 가능한 Auth 내부 JWKS 주소를 `GATEWAY_AUTH_JWKS_URI`로 지정한다. `issuer`와 `audience`는 토큰 발급 설정과 일치해야 한다.
 
-```powershell
-Copy-Item application-local.example.yaml application-local.yaml
-.\gradlew.bat bootRun
+```bash
+cp application-local.example.yaml application-local.yaml
+./gradlew.bat bootRun --no-daemon
 ```
 
 내 PC에서 실행한 Swagger UI는 http://localhost:8080/swagger-ui/index.html이다. 개발 배포 흐름은 [개발 워크플로](docs/workflow.md#개발-배포), 외부 경로와 공개 조건은 [서버별 라우팅](docs/requirements.md#서버별-라우팅)을 따른다.
 
 JWKS는 보호 요청에서 지연 조회한다. Auth 로그인·JWKS가 비활성 상태여도 Gateway는 기동하며, 필요한 키를 확인하지 못한 보호 요청은 503으로 차단한다. 기존 HMAC Access Token은 거부하므로 전환 후 재로그인이 필요하다. 내부 토큰은 기존 사용자 식별 클레임에 발급자·서비스 대상을 추가하며 상세 규격은 [내부 토큰 계약](docs/requirements.md#내부-토큰)을 따른다. Gateway 측 BFF 로그인 인증·IP 전달을 구현했다.
 
-내 PC에서 로그인 경로까지 검사할 때는 `GATEWAY_BFF_INTERNAL_KEY`와 `GATEWAY_BFF_ALLOWED_PEERS`를 안전한 환경 설정으로 주입한다. 실제 비밀값을 명령 기록·문서에 쓰지 않는다. 두 설정이 준비되지 않아도 라우팅·Swagger는 기동하며 로그인만 503으로 차단한다. 허용 피어 형식과 403/503 응답, 배포 전 TLS 확인은 [BFF 운영 정책](docs/requirements.md#bff-인증과-배포-전-확인)을 따른다.
+기본 프로필은 `local`이다. `local`·`dev`에서는 Swagger에서 BFF 없이 로그인할 수 있다.
+Auth 연결·JWT·Redis 및 업무 서비스와 일치하는 내부 토큰 키는 준비해야 한다.
+각 PC의 비밀값은 환경변수 또는 Git에서 제외된 로컬 설정으로 주입하며 저장소에 기록하지 않는다.
+
+1. Gateway Swagger의 `auth-service`에서 `POST /api/auth/login`을 실행한다.
+2. 응답의 `data.accessToken`을 복사한다.
+3. `Authorize`의 `gatewayBearer`에 토큰 문자열만 입력한다. `Bearer ` 접두사는 자동으로 붙는다.
+4. 서비스 목록에서 대상 서비스를 선택하고 보호 API를 실행한다. 토큰은 페이지 메모리에서 공유되며 새로고침하거나 `Logout`하면 제거된다.
+
+PC의 `dev` 배포도 같은 방식으로 원격 Swagger 테스트를 지원하며 루프백 주소로 제한하지 않는다.
+직접 로그인 모드는 Swagger 전용 인증이 아니라 개발 환경의 로그인 정책이므로 같은 로그인 API를 일반 HTTP 클라이언트로도 호출할 수 있다.
+로그인 실패와 JWT·권한 검사는 그대로 유지한다. 운영 계정을 개발 환경에서 사용하지 않는다.
+
+BFF 연동 자체를 검증할 때는 내 PC Git Bash에서 다음처럼 실행하고,
+`GATEWAY_BFF_INTERNAL_KEY`와 `GATEWAY_BFF_ALLOWED_PEERS`도 주입한다.
+
+```bash
+GATEWAY_BFF_LOGIN_MODE=bff ./gradlew.bat bootRun --no-daemon
+```
+
+기본 로그인 설정은 `bff`이며 `local`·`dev` 설정만 `direct`로 바꾼다.
+개발 배포 워크플로는 `dev`·`direct`, EC2 운영 배포 워크플로는 `prod`·`bff`를 명시한다.
+`prod`·`production`이 활성화된 상태에서 직접 로그인을 설정하면 기동을 거부한다.
+환경 구분은 런타임 설정으로 수행하며 Git 브랜치명이나 요청의 Origin·Referer로 판단하지 않는다.
+운영의 BFF 설정이 누락되면 로그인은 기존처럼 503으로 차단된다.
+허용 피어·403/503·TLS 조건은 [BFF 운영 정책](docs/requirements.md#bff-인증과-배포-전-확인)을 따른다.
 
 ## Auth의 Member 내부 API 호출
 

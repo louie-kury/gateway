@@ -36,6 +36,6 @@ jobs:
           cd "$1"
           service="$2"
           image="$3"
-          printf 'services:\n  %s:\n    image: %s\n' "$service" "$image" |
+          printf 'services:\n  %s:\n    image: %s\n    environment:\n      SPRING_PROFILES_ACTIVE: prod\n      GATEWAY_BFF_LOGIN_MODE: bff\n' "$service" "$image" |
             docker compose -f docker-compose.yml -f - up -d --no-deps --pull always --wait "$service"
           REMOTE

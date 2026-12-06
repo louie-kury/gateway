@@ -28,6 +28,9 @@ jobs:
           services:
             ${env:COMPOSE_SERVICE}:
               image: $env:DEPLOY_IMAGE
+              environment:
+                SPRING_PROFILES_ACTIVE: dev
+                GATEWAY_BFF_LOGIN_MODE: direct
           "@
           $override | docker compose -f docker-compose.yml -f - up -d --no-deps --pull always --wait $env:COMPOSE_SERVICE
           exit $LASTEXITCODE

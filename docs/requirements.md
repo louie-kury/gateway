@@ -16,7 +16,7 @@
 | Access JWT | `JwksAccessTokenVerifier`가 고정 JWKS의 RSA 공개키로 RS256·kid·서명·issuer·audience·sub·iat·exp를 검증. 기존 HMAC 토큰은 거부 |
 | 폐기 | jti 없는 Auth 토큰은 폐기 조회를 건너뜀. 기존 jti 조회 포트·Redis 어댑터는 보존 |
 | 신원 전달 | `AccessIdentityGatewayFilter`가 외부 신원 헤더를 제거하고 sub와 별도 내부 토큰을 설정. `Authorization`도 업무 서비스에 전달 |
-| 로그인 | Access Token 예외는 유지하며 BFF 전용 비밀값·직접 연결 피어·단일 IP를 검사. 미준비 시 503, 검증 실패 시 403 |
+| 로그인 | 사용자 Access Token 예외 유지. local·dev는 직접 로그인, 기본·운영은 BFF 인증·IP 검사. 상세 정책은 아래 #27 절 참고 |
 | 오류 | 잘못된 토큰은 401, JWKS 확인 장애·조회 제한은 503. 후속 서비스 응답·오류는 기존 처리로 전달 |
 
 인증 패키지 분리와 포트 기반 조립, RS256/JWKS 검증과 jti 없는 토큰 처리를 구현했다. 내부 HMAC 키·TTL과 JWKS 설정의 유효성 검사는 `GatewayAuthenticationConfiguration`에서 수행한다. Gateway 측 BFF 로그인 인증·IP 검증/재설정을 구현했다. 실제 Auth·업무 서비스 연동과 배포 적용 상태는 별도 검증한다.
@@ -57,7 +57,7 @@
 | GET | `/board-service/api/posts` |
 | GET | `/board-service/api/posts/{postId}` |
 
-공개 업무 요청도 외부 `X-Account-Id`·`X-Internal-Token`을 제거한다. 로그인은 사용자 Access Token의 예외이며 BFF 인증·IP 전달 요구사항까지 면제하는 것은 아니다. Swagger UI·서비스 문서·health 조회도 공개한다.
+공개 업무 요청도 외부 `X-Account-Id`·`X-Internal-Token`을 제거한다. 로그인은 사용자 Access Token의 예외다. BFF 모드의 인증·IP 요구사항과 local·dev 직접 로그인 예외는 [환경별 로그인 정책](#개발-환경-직접-로그인-27)을 따른다. Swagger UI·서비스 문서·health 조회도 공개한다.
 
 ### Swagger 집계
 
@@ -165,7 +165,7 @@ Auth가 현재 발급하지 않는 type·loginId·sid를 내부 토큰의 필수
 
 ### 로그인과 IP 전달
 
-목표 경로는 BFF → Gateway → Auth다.
+운영 목표 경로는 BFF → Gateway → Auth다. local·dev 직접 로그인은 [개발 환경 예외](#개발-환경-직접-로그인-27)를 따른다.
 
 1. BFF는 외부 `X-Client-IP`를 제거하고 신뢰한 접속 경로에서 확인한 IP 하나를 전달한다. 토큰은 서버에 보관하고 브라우저에 반환하지 않는다.
 2. Gateway는 BFF를 인증하고 중복 없는 IPv4·IPv6 리터럴 하나인지 검증한 뒤 `X-Client-IP`를 다시 설정한다. 임의의 `X-Forwarded-For`나 외부 헤더를 원본 IP 근거로 삼지 않는다.
@@ -256,7 +256,38 @@ BFF 인증과 IP 검증은 서버 간 처리로 사용자에게 추가 입력을
 
 ### BFF 인증과 배포 전 확인
 
-BFF 인증은 **전용 비밀값 + 허용 피어 + TLS로 보호된 경로**를 사용한다. 헤더는 `X-BFF-Internal-Key`로 하고, 업무 서비스 내부 토큰과 향후 Gateway–Auth 비밀값을 재사용하지 않는다. 비밀값은 승인된 서버 설정으로 주입하고 브라우저에 전달하지 않는다.
+BFF 모드는 **전용 비밀값 + 허용 피어 + TLS로 보호된 경로**를 사용한다. 헤더는 `X-BFF-Internal-Key`로 하고, 업무 서비스 내부 토큰과 향후 Gateway–Auth 비밀값을 재사용하지 않는다. 비밀값은 승인된 서버 설정으로 주입하고 브라우저에 전달하지 않는다.
+
+#### 개발 환경 직접 로그인 (#27)
+
+로그인 정책은 `gateway.bff.login-mode`(`GATEWAY_BFF_LOGIN_MODE`)로 선택한다.
+기본값은 `bff`이며 공통 `local`·`dev` 프로필에서만 기본값을 `direct`로 바꾼다.
+로컬 실행은 기본 프로필 `local`을 사용한다. PC 개발 배포는 `dev`·`direct`, EC2 운영 배포는
+`prod`·`bff`를 배포 워크플로에서 명시한다. 브랜치명으로 런타임 정책을 추측하지 않는다.
+
+`direct`는 실제 활성·기본 프로필에 `local` 또는 `dev`가 있어야 한다.
+`prod` 또는 `production` 프로필이 함께 있으면 설정 오류로 기동을 거부한다.
+알 수 없는 모드도 기동을 거부한다. 운영 기본 정책과 BFF 인증 실패 응답은 유지한다.
+
+개발 직접 로그인은 각 PC의 로컬 실행과 PC 개발 배포에 대한 원격 테스트를 모두 지원한다.
+정확한 `POST /auth-service/api/auth/login`에서만 BFF 비밀값·허용 피어 검사를 생략하고,
+Auth의 계정·비밀번호 검증과 응답을 그대로 전달한다. 경로 변형 차단은 유지한다.
+직접 연결 피어가 없거나 확인되지 않으면 403이다. `X-Client-IP`는 실제 피어 주소 하나로 덮어쓰며,
+외부의 중복 IP·BFF 키·Forwarded 계열 헤더로 원본 IP를 선택하지 않는다. BFF 비밀 헤더는 제거한다.
+개발 프록시를 거치면 해당 프록시가 직접 피어로 관찰된다. 이 정책으로 실제 BFF의 IP 전달을 검증했다고 보지 않는다.
+
+이 모드는 Swagger 여부를 검사하지 않으며 일반 HTTP 클라이언트도 로그인할 수 있다.
+개발 환경에서 토큰을 받아 다른 서비스 API를 검증하기 위한 승인된 예외다.
+실제 BFF의 세션·쿠키·토큰 보관과 운영 TLS 검증을 대체하지 않는다.
+
+Gateway는 중계한 서비스 문서에 공통 HTTP Bearer 스키마 `gatewayBearer`를 추가하고,
+기존 사용자 Access Token 보호 정책과 같은 메서드·경로에 적용한다. 공개 로그인·가입 경로는
+Bearer를 요구하지 않으며 Member 내부 서비스 인증 계약은 변경하지 않는다.
+Swagger의 Authorize에 Access Token 문자열을 입력하면 같은 Gateway의 서비스 API 요청에서 공유한다.
+토큰은 페이지 메모리에만 보관하고 외부 호스트·API 문서·로그인 요청에는 공유 토큰을 추가하지 않는다.
+새로고침·Logout 시 공유 토큰을 제거하며 실제 비밀값·토큰을 문서·로그에 기록하지 않는다.
+
+#### BFF 모드의 검증
 
 Gateway의 적용 대상은 정확한 `POST /auth-service/api/auth/login`이다. Auth가 같은 로그인으로 해석할 수 있는 인코딩·matrix parameter·점 경로·중복/끝 슬래시 변형은 403으로 차단한다. 다른 공개/보호 경로의 Access JWT 정책은 유지한다.
 
