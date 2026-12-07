@@ -24,17 +24,13 @@ jobs:
           DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/gateway', secrets.DOCKER_USERNAME) }}:${{ vars.IMAGE_TAG || 'latest' }}
           COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME || 'deploy-service' }}
           DOCKER_NETWORK: ${{ vars.DOCKER_NETWORK || 'louiekury-network' }}
-          AUTH_KEYS_DIR: ${{ vars.AUTH_KEYS_DIR }}
-          SERVER_PORT: ${{ vars.SERVER_PORT || secrets.SERVER_PORT }}
-          SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE || secrets.SPRING_PROFILES_ACTIVE }}
-          GATEWAY_BFF_LOGIN_MODE: ${{ vars.GATEWAY_BFF_LOGIN_MODE || secrets.GATEWAY_BFF_LOGIN_MODE }}
-          EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: ${{ vars.EUREKA_CLIENT_SERVICEURL_DEFAULTZONE || secrets.EUREKA_CLIENT_SERVICEURL_DEFAULTZONE }}
-          EUREKA_INSTANCE_HOSTNAME: ${{ vars.EUREKA_INSTANCE_HOSTNAME || secrets.EUREKA_INSTANCE_HOSTNAME }}
-          DATA_SERVER_HOST: ${{ vars.DATA_SERVER_HOST || secrets.DATA_SERVER_HOST }}
-          REDIS_PORT: ${{ vars.REDIS_PORT || secrets.REDIS_PORT }}
-          REDIS_PASSWORD: ${{ vars.REDIS_PASSWORD || secrets.REDIS_PASSWORD }}
-          JWT_SECRET: ${{ vars.JWT_SECRET || secrets.JWT_SECRET }}
-          INTERNAL_AUTH_SECRET: ${{ vars.INTERNAL_AUTH_SECRET || secrets.INTERNAL_AUTH_SECRET }}
+          SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE }}
+          GATEWAY_BFF_LOGIN_MODE: ${{ vars.GATEWAY_BFF_LOGIN_MODE }}
+          DATA_SERVER_HOST: ${{ secrets.DATA_SERVER_HOST }}
+          REDIS_PORT: ${{ secrets.REDIS_PORT }}
+          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          INTERNAL_AUTH_SECRET: ${{ secrets.INTERNAL_AUTH_SECRET }}
         run: |
           set -euo pipefail
           : "${EC2_HOST:?}" "${KNOWN_HOSTS:?}"
@@ -47,7 +43,7 @@ jobs:
           trap 'rm -rf "$work"' EXIT
           umask 077
           : > "$work/actions.env"
-          names="DEPLOY_IMAGE COMPOSE_PROJECT_NAME DOCKER_NETWORK AUTH_KEYS_DIR $(grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*' deploy/service.yml | sed 's/\${//' | sort -u)"
+          names="DEPLOY_IMAGE COMPOSE_PROJECT_NAME DOCKER_NETWORK $(grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*' deploy/service.yml | sed 's/\${//' | sort -u)"
           for name in $names; do
             value="${!name-}"
             if [[ -n "$value" ]]; then
