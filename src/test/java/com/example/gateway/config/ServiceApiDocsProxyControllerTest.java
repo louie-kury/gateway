@@ -177,9 +177,9 @@ class ServiceApiDocsProxyControllerTest {
         var response = new ServiceApiDocsProxyController(client, catalog("member-service"))
                 .apiDocs("member-service").block();
         var document = JsonMapper.builder().build().readTree(response.getBody());
-        assertThat(document.at("/components/securitySchemes/gatewayBearer/scheme").asString()).isEqualTo("bearer");
+        assertThat(document.at("/components/securitySchemes/accessToken/scheme").asString()).isEqualTo("bearer");
         assertThat(document.at("/components/securitySchemes/serviceKey/name").asString()).isEqualTo("X-Auth-Service-Key");
-        assertThat(document.at("/paths/~1api~1members~1me/get/security/0/gatewayBearer").isArray()).isTrue();
+        assertThat(document.at("/paths/~1api~1members~1me/get/security/0/accessToken").isArray()).isTrue();
         assertThat(document.at("/paths/~1api~1members~1me/get/parameters/0/name").asString()).isEqualTo("example");
         assertThat(document.at("/paths/~1api~1internal~1profiles~1{accountId}/post/security/0/serviceKey").isArray())
                 .isTrue();
@@ -209,7 +209,7 @@ class ServiceApiDocsProxyControllerTest {
         assertThat(security.isArray()).isTrue();
         assertThat(security.size()).isEqualTo(protectedOperation ? 1 : 0);
         if (protectedOperation) {
-            assertThat(security.get(0).get("gatewayBearer").isArray()).isTrue();
+            assertThat(security.get(0).get("accessToken").isArray()).isTrue();
         }
     }
 

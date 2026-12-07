@@ -32,7 +32,7 @@ Auth 연결·JWT·Redis 및 업무 서비스와 일치하는 내부 토큰 키�
 
 1. Gateway Swagger의 `auth-service`에서 `POST /api/auth/login`을 실행한다.
 2. 응답의 `data.accessToken`을 복사한다.
-3. `Authorize`의 `gatewayBearer`에 토큰 문자열만 입력한다. `Bearer ` 접두사는 자동으로 붙는다.
+3. `Authorize`의 `accessToken`에 토큰 문자열만 입력한다. `Bearer ` 접두사는 자동으로 붙는다. 이 값은 다른 서비스 문서로 바꿔도 유지된다.
 4. 서비스 목록에서 대상 서비스를 선택하고 보호 API를 실행한다. 토큰은 페이지 메모리에서 공유되며 새로고침하거나 `Logout`하면 제거된다.
 
 PC의 `dev` 배포도 같은 방식으로 원격 Swagger 테스트를 지원하며 루프백 주소로 제한하지 않는다.

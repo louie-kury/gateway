@@ -38,15 +38,15 @@ public class SwaggerUiConfiguration {
 				    return { statePlugins: { auth: { wrapActions: {
 				      authorize: function(originalAction) {
 				        return function(payload) {
-				          if (payload.gatewayBearer && typeof payload.gatewayBearer.value === 'string') {
-				            accessToken = payload.gatewayBearer.value.trim();
+				          if (payload.accessToken && typeof payload.accessToken.value === 'string') {
+				            accessToken = payload.accessToken.value.trim();
 				          }
 				          return originalAction(payload);
 				        };
 				      },
 				      logout: function(originalAction) {
 				        return function(names) {
-				          if (names.indexOf('gatewayBearer') >= 0) { accessToken = null; }
+				          if (names.indexOf('accessToken') >= 0) { accessToken = null; }
 				          return originalAction(names);
 				        };
 				      }
@@ -85,7 +85,7 @@ public class SwaggerUiConfiguration {
 				          SwaggerUIBundle.plugins.DownloadUrl,
 				          sharedBearerPlugin
 				        ],
-				        persistAuthorization: false,
+				        persistAuthorization: true,
 				        requestInterceptor: authorizeGatewayRequest,
 				        layout: 'StandaloneLayout',
 				        validatorUrl: null
