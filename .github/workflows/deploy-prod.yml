@@ -5,37 +5,72 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: compose-deploy-prod
+  group: deploy-prod-gateway
   cancel-in-progress: false
 jobs:
   deploy:
     if: github.ref_name == 'main'
     runs-on: ubuntu-latest
+    environment: prod
     steps:
-      - name: Compose 서비스 갱신
+      - uses: actions/checkout@v4
+      - name: 운영 서버에 배포
         shell: bash
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
           SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
-          COMPOSE_DIR: ${{ vars.PROD_COMPOSE_DIR }}
-          COMPOSE_SERVICE: ${{ vars.COMPOSE_SERVICE || 'gateway' }}
-          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/gateway', secrets.DOCKER_USERNAME) }}:latest
+          SERVICE_ENV_OVERRIDE: ${{ vars.SERVICE_ENV }}
+          SECRETS_FILE: ${{ vars.PROD_SECRETS_FILE }}
+          SECRETS_DIR: ${{ vars.PROD_COMPOSE_DIR }}
+          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/gateway', secrets.DOCKER_USERNAME) }}:${{ vars.IMAGE_TAG || 'latest' }}
+          COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME || 'deploy-service' }}
+          DOCKER_NETWORK: ${{ vars.DOCKER_NETWORK || 'louiekury-network' }}
+          AUTH_KEYS_DIR: ${{ vars.AUTH_KEYS_DIR }}
+          GH_VAR_SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE }}
+          GH_VAR_GATEWAY_BFF_LOGIN_MODE: ${{ vars.GATEWAY_BFF_LOGIN_MODE }}
+          DATA_SERVER_HOST: ${{ vars.DATA_SERVER_HOST || secrets.DATA_SERVER_HOST }}
+          REDIS_PORT: ${{ vars.REDIS_PORT || secrets.REDIS_PORT }}
+          REDIS_PASSWORD: ${{ vars.REDIS_PASSWORD || secrets.REDIS_PASSWORD }}
+          JWT_SECRET: ${{ vars.JWT_SECRET || secrets.JWT_SECRET }}
+          INTERNAL_AUTH_SECRET: ${{ vars.INTERNAL_AUTH_SECRET || secrets.INTERNAL_AUTH_SECRET }}
         run: |
           set -euo pipefail
-          : "${EC2_HOST:?}" "${COMPOSE_DIR:?}" "${KNOWN_HOSTS:?}"
+          : "${EC2_HOST:?}" "${KNOWN_HOSTS:?}"
           install -d -m 700 ~/.ssh
           umask 077
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          printf -v remote_args '%q ' "$COMPOSE_DIR" "$COMPOSE_SERVICE" "$DEPLOY_IMAGE"
-          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy \
-            "$EC2_USER@$EC2_HOST" "bash -se -- $remote_args" <<'REMOTE'
+          ssh_base=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy)
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          remote_secret="${SECRETS_FILE:-}"
+          if [[ -z "$remote_secret" && -n "${SECRETS_DIR:-}" ]]; then
+            remote_secret="${SECRETS_DIR}/.env"
+          fi
+          if [[ -n "$remote_secret" ]] && "${ssh_base[@]}" "$EC2_USER@$EC2_HOST" "test -f $(printf '%q' "$remote_secret")"; then
+            scp -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy \
+              "$EC2_USER@$EC2_HOST:$remote_secret" "$work/secrets.env"
+          fi
+          secret_arg=()
+          if [[ -f "$work/secrets.env" ]]; then
+            secret_arg=(--secrets-file "$work/secrets.env")
+          fi
+          bash deploy/render-env.sh --base deploy/prod.env --output "$work/runtime.env" \
+            --keys deploy/runtime-keys.txt --optional deploy/optional-keys.txt \
+            --aliases deploy/aliases.txt --variables deploy/variable-keys.txt \
+            "${secret_arg[@]}"
+          remote=$("${ssh_base[@]}" "$EC2_USER@$EC2_HOST" mktemp -d)
+          scp -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy \
+            deploy/service.yml "$work/runtime.env" "$EC2_USER@$EC2_HOST:$remote/"
+          "${ssh_base[@]}" "$EC2_USER@$EC2_HOST" "bash -se -- $(printf '%q ' "$remote" "gateway" "$DEPLOY_IMAGE" "$COMPOSE_PROJECT_NAME" "$DOCKER_NETWORK" "${AUTH_KEYS_DIR:-}")" <<'REMOTE'
           set -euo pipefail
-          cd "$1"
-          service="$2"
-          image="$3"
-          printf 'services:\n  %s:\n    image: %s\n    environment:\n      SPRING_PROFILES_ACTIVE: prod\n      GATEWAY_BFF_LOGIN_MODE: bff\n' "$service" "$image" |
-            docker compose -f docker-compose.yml -f - up -d --no-deps --pull always --wait "$service"
+          remote=$1
+          service=$2
+          export DEPLOY_IMAGE=$3 COMPOSE_PROJECT_NAME=$4 DOCKER_NETWORK=$5 AUTH_KEYS_DIR=${6:-}
+          export RUNTIME_ENV_FILE=$remote/runtime.env
+          cd "$remote"
+          docker compose -f service.yml up -d --no-deps --pull always --wait "$service"
+          rm -rf "$remote"
           REMOTE

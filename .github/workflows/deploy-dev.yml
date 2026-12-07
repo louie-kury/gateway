@@ -5,32 +5,48 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: compose-deploy-dev
+  group: deploy-dev-gateway
   cancel-in-progress: false
 jobs:
   deploy:
-    if: (github.ref_name == 'dev' || github.ref_name == 'develop')
+    if: github.ref_name == 'dev' || github.ref_name == 'develop'
     runs-on: [self-hosted, Windows]
+    environment: dev
     steps:
+      - uses: actions/checkout@v4
       - uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
-      - name: Compose 서비스 갱신
+      - name: 런타임 환경 만들기
         shell: powershell
         env:
-          COMPOSE_DIR: ${{ vars.DEV_COMPOSE_DIR }}
-          COMPOSE_SERVICE: ${{ vars.COMPOSE_SERVICE || 'gateway' }}
-          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/gateway', secrets.DOCKER_USERNAME) }}:latest
+          SERVICE_ENV_OVERRIDE: ${{ vars.SERVICE_ENV }}
+          SECRETS_FILE: ${{ vars.DEV_SECRETS_FILE }}
+          SECRETS_DIR: ${{ vars.DEV_COMPOSE_DIR }}
+          GH_VAR_SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE }}
+          GH_VAR_GATEWAY_BFF_LOGIN_MODE: ${{ vars.GATEWAY_BFF_LOGIN_MODE }}
+          DATA_SERVER_HOST: ${{ vars.DATA_SERVER_HOST || secrets.DATA_SERVER_HOST }}
+          REDIS_PORT: ${{ vars.REDIS_PORT || secrets.REDIS_PORT }}
+          REDIS_PASSWORD: ${{ vars.REDIS_PASSWORD || secrets.REDIS_PASSWORD }}
+          JWT_SECRET: ${{ vars.JWT_SECRET || secrets.JWT_SECRET }}
+          INTERNAL_AUTH_SECRET: ${{ vars.INTERNAL_AUTH_SECRET || secrets.INTERNAL_AUTH_SECRET }}
         run: |
-          Set-Location -LiteralPath $env:COMPOSE_DIR -ErrorAction Stop
-          $override = @"
-          services:
-            ${env:COMPOSE_SERVICE}:
-              image: $env:DEPLOY_IMAGE
-              environment:
-                SPRING_PROFILES_ACTIVE: dev
-                GATEWAY_BFF_LOGIN_MODE: direct
-          "@
-          $override | docker compose -f docker-compose.yml -f - up -d --no-deps --pull always --wait $env:COMPOSE_SERVICE
-          exit $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          powershell -NoProfile -ExecutionPolicy Bypass -File deploy/render-env.ps1 -BaseFile deploy/dev.env -Output deploy/runtime.env -KeysFile deploy/runtime-keys.txt -OptionalKeysFile deploy/optional-keys.txt -AliasFile deploy/aliases.txt -VariableKeysFile deploy/variable-keys.txt -SecretsFile "$env:SECRETS_FILE" -SecretsDir "$env:SECRETS_DIR"
+      - name: 서비스 배포
+        shell: powershell
+        env:
+          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/gateway', secrets.DOCKER_USERNAME) }}:${{ vars.IMAGE_TAG || 'latest' }}
+          COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME || 'deploy-service' }}
+          DOCKER_NETWORK: ${{ vars.DOCKER_NETWORK || 'louiekury-network' }}
+          AUTH_KEYS_DIR: ${{ vars.AUTH_KEYS_DIR || 'C:/ProgramData/KJH/Auth/keys' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:RUNTIME_ENV_FILE = (Resolve-Path -LiteralPath deploy/runtime.env).Path.Replace('\', '/')
+          docker compose -f deploy/service.yml up -d --no-deps --pull always --wait gateway
+          if ($LASTEXITCODE -ne 0) { throw '배포에 실패했습니다.' }
+      - name: 런타임 파일 삭제
+        if: always()
+        shell: powershell
+        run: Remove-Item -LiteralPath deploy/runtime.env -Force -ErrorAction SilentlyContinue
