@@ -49,6 +49,37 @@ class GatewayBffConfigurationTest {
                 .run(application -> assertThat(application).hasFailed());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"local", "dev"})
+    void developmentWithoutBffSecretsUsesDirectLogin(String profile) {
+        context.withPropertyValues("spring.profiles.active=" + profile, "gateway.bff.login-mode=bff")
+                .run(application -> {
+                    assertThat(application).hasNotFailed();
+                    var exchange = MockServerWebExchange.from(MockServerHttpRequest
+                            .post("/auth-service/api/auth/login")
+                            .remoteAddress(new java.net.InetSocketAddress("203.0.113.8", 41234)));
+                    application.getBean(BffLoginGatewayFilter.class).filter(exchange, next -> {
+                        next.getResponse().setStatusCode(HttpStatus.NO_CONTENT);
+                        return Mono.empty();
+                    }).block();
+                    assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+                });
+    }
+
+    @Test
+    void productionWithoutBffSecretsKeepsLoginUnavailable() {
+        context.withPropertyValues("spring.profiles.active=prod", "gateway.bff.login-mode=bff")
+                .run(application -> {
+                    assertThat(application).hasNotFailed();
+                    var exchange = MockServerWebExchange.from(
+                            MockServerHttpRequest.post("/auth-service/api/auth/login"));
+                    application.getBean(BffLoginGatewayFilter.class)
+                            .filter(exchange, next -> Mono.error(new AssertionError("must not forward")))
+                            .block();
+                    assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                });
+    }
+
     @Test
     void missingBffConfigurationStartsButLoginIsUnavailable() {
         context.run(application -> {
