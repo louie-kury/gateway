@@ -41,3 +41,5 @@ application-local.yaml
 /.env
 
 deploy/runtime.env
+
+.env

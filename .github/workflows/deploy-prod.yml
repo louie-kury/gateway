@@ -21,15 +21,15 @@ jobs:
           EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
           SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
-          SERVICE_ENV_OVERRIDE: ${{ vars.SERVICE_ENV }}
-          SECRETS_FILE: ${{ vars.PROD_SECRETS_FILE }}
-          SECRETS_DIR: ${{ vars.PROD_COMPOSE_DIR }}
           DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/gateway', secrets.DOCKER_USERNAME) }}:${{ vars.IMAGE_TAG || 'latest' }}
           COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME || 'deploy-service' }}
           DOCKER_NETWORK: ${{ vars.DOCKER_NETWORK || 'louiekury-network' }}
           AUTH_KEYS_DIR: ${{ vars.AUTH_KEYS_DIR }}
-          GH_VAR_SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE }}
-          GH_VAR_GATEWAY_BFF_LOGIN_MODE: ${{ vars.GATEWAY_BFF_LOGIN_MODE }}
+          SERVER_PORT: ${{ vars.SERVER_PORT || secrets.SERVER_PORT }}
+          SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE || secrets.SPRING_PROFILES_ACTIVE }}
+          GATEWAY_BFF_LOGIN_MODE: ${{ vars.GATEWAY_BFF_LOGIN_MODE || secrets.GATEWAY_BFF_LOGIN_MODE }}
+          EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: ${{ vars.EUREKA_CLIENT_SERVICEURL_DEFAULTZONE || secrets.EUREKA_CLIENT_SERVICEURL_DEFAULTZONE }}
+          EUREKA_INSTANCE_HOSTNAME: ${{ vars.EUREKA_INSTANCE_HOSTNAME || secrets.EUREKA_INSTANCE_HOSTNAME }}
           DATA_SERVER_HOST: ${{ vars.DATA_SERVER_HOST || secrets.DATA_SERVER_HOST }}
           REDIS_PORT: ${{ vars.REDIS_PORT || secrets.REDIS_PORT }}
           REDIS_PASSWORD: ${{ vars.REDIS_PASSWORD || secrets.REDIS_PASSWORD }}
@@ -45,32 +45,22 @@ jobs:
           ssh_base=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy)
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          remote_secret="${SECRETS_FILE:-}"
-          if [[ -z "$remote_secret" && -n "${SECRETS_DIR:-}" ]]; then
-            remote_secret="${SECRETS_DIR}/.env"
-          fi
-          if [[ -n "$remote_secret" ]] && "${ssh_base[@]}" "$EC2_USER@$EC2_HOST" "test -f $(printf '%q' "$remote_secret")"; then
-            scp -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy \
-              "$EC2_USER@$EC2_HOST:$remote_secret" "$work/secrets.env"
-          fi
-          secret_arg=()
-          if [[ -f "$work/secrets.env" ]]; then
-            secret_arg=(--secrets-file "$work/secrets.env")
-          fi
-          bash deploy/render-env.sh --base deploy/prod.env --output "$work/runtime.env" \
-            --keys deploy/runtime-keys.txt --optional deploy/optional-keys.txt \
-            --aliases deploy/aliases.txt --variables deploy/variable-keys.txt \
-            "${secret_arg[@]}"
+          umask 077
+          : > "$work/actions.env"
+          names="DEPLOY_IMAGE COMPOSE_PROJECT_NAME DOCKER_NETWORK AUTH_KEYS_DIR $(grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*' deploy/service.yml | sed 's/\${//' | sort -u)"
+          for name in $names; do
+            value="${!name-}"
+            if [[ -n "$value" ]]; then
+              printf '%s=%s\n' "$name" "$value" >> "$work/actions.env"
+            fi
+          done
           remote=$("${ssh_base[@]}" "$EC2_USER@$EC2_HOST" mktemp -d)
           scp -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy \
-            deploy/service.yml "$work/runtime.env" "$EC2_USER@$EC2_HOST:$remote/"
-          "${ssh_base[@]}" "$EC2_USER@$EC2_HOST" "bash -se -- $(printf '%q ' "$remote" "gateway" "$DEPLOY_IMAGE" "$COMPOSE_PROJECT_NAME" "$DOCKER_NETWORK" "${AUTH_KEYS_DIR:-}")" <<'REMOTE'
+            deploy/service.yml "$work/actions.env" "$EC2_USER@$EC2_HOST:$remote/"
+          "${ssh_base[@]}" "$EC2_USER@$EC2_HOST" "bash -se -- $(printf '%q ' "$remote" "gateway")" <<'REMOTE'
           set -euo pipefail
           remote=$1
           service=$2
-          export DEPLOY_IMAGE=$3 COMPOSE_PROJECT_NAME=$4 DOCKER_NETWORK=$5 AUTH_KEYS_DIR=${6:-}
-          export RUNTIME_ENV_FILE=$remote/runtime.env
-          cd "$remote"
-          docker compose -f service.yml up -d --no-deps --pull always --wait "$service"
+          docker compose --env-file "$remote/actions.env" -f "$remote/service.yml" up -d --no-deps --pull always --wait "$service"
           rm -rf "$remote"
           REMOTE

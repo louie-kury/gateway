@@ -18,13 +18,19 @@
 
 ## 설정을 바꾸는 방법
 
-파일을 올려 바꾸려면 `deploy/dev.env` 또는 `deploy/prod.env` 를 수정하고 해당 브랜치에 푸시합니다. 비밀값은 적지 않습니다.
+`deploy/service.yml` 에 컨테이너로 넣을 키를 적습니다. 값 자리는 `${변수이름}` 입니다. 배포할 때 GitHub Actions Environment `dev` 또는 `prod` 의 같은 이름 변수나 secret 이 그 자리에 들어갑니다. 비밀번호는 secret 으로 둡니다.
 
-GitHub Actions 변수로 바꾸려면 저장소 Settings, Environments, `dev` 또는 `prod` 에서 변수 `SERVICE_ENV` 에 `KEY=VALUE` 줄을 넣습니다. 같은 키는 파일보다 이 값이 우선합니다. 한 키만 바꾸려면 변수 `SPRING_PROFILES_ACTIVE`, `GATEWAY_BFF_LOGIN_MODE` 를 같은 Environment 에 만듭니다. 개별 변수가 `SERVICE_ENV` 보다 우선합니다.
+로컬 테스트는 저장소 루트의 `.env` 를 사용합니다. `.env.example` 을 `.env` 로 복사한 뒤 값을 채우고, 저장소 루트에서 다음을 실행합니다.
 
-비밀값 이름은 `DATA_SERVER_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `JWT_SECRET`, `INTERNAL_AUTH_SECRET` 입니다. Environment secret 또는 같은 이름의 변수로 둡니다. 아직 없으면 개발 기계는 `DEV_SECRETS_FILE`, 없으면 `DEV_COMPOSE_DIR/.env` 에서 읽습니다. 운영 기계는 `PROD_SECRETS_FILE`, 없으면 `PROD_COMPOSE_DIR/.env` 입니다. 비어 있어도 되는 값은 없음 입니다.
+```bash
+docker compose --env-file .env -f deploy/service.yml up
+```
 
-배포 워크플로는 공용 `docker-compose.yml` 을 읽지 않습니다. 이 저장소의 `deploy/service.yml` 만 사용하고, 네트워크 `louiekury-network` 에 붙습니다. 프로젝트 이름은 `deploy-service` 입니다. 바꾸려면 변수 `COMPOSE_PROJECT_NAME`, `DOCKER_NETWORK` 를 둡니다.
+`.env` 는 커밋하지 않습니다. yml 에 `:-기본값` 이 있는 키는 `.env` 와 Actions 변수가 모두 없으면 그 기본값을 씁니다. `:?` 인 키는 값이 없으면 배포가 멈춥니다.
+
+이 서비스의 변수는 `SPRING_PROFILES_ACTIVE`, `GATEWAY_BFF_LOGIN_MODE` 입니다. 비밀값으로 채우는 이름은 `DATA_SERVER_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `JWT_SECRET`, `INTERNAL_AUTH_SECRET` 입니다. 비어 있어도 되는 값은 없음 입니다.
+
+배포는 이 저장소의 `deploy/service.yml` 만 사용하고, 네트워크 `louiekury-network` 에 붙습니다. 프로젝트 이름은 `deploy-service` 입니다. 바꾸려면 변수 `COMPOSE_PROJECT_NAME`, `DOCKER_NETWORK` 를 둡니다.
 
 ## 배포 확인
 

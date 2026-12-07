@@ -18,26 +18,6 @@ jobs:
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
-      - name: 런타임 환경 만들기
-        shell: powershell
-        env:
-          SERVICE_ENV_OVERRIDE: ${{ vars.SERVICE_ENV }}
-          SECRETS_FILE: ${{ vars.DEV_SECRETS_FILE }}
-          SECRETS_DIR: ${{ vars.DEV_COMPOSE_DIR }}
-          GH_VAR_SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE }}
-          GH_VAR_GATEWAY_BFF_LOGIN_MODE: ${{ vars.GATEWAY_BFF_LOGIN_MODE }}
-          DATA_SERVER_HOST: ${{ vars.DATA_SERVER_HOST || secrets.DATA_SERVER_HOST }}
-          REDIS_PORT: ${{ vars.REDIS_PORT || secrets.REDIS_PORT }}
-          REDIS_PASSWORD: ${{ vars.REDIS_PASSWORD || secrets.REDIS_PASSWORD }}
-          JWT_SECRET: ${{ vars.JWT_SECRET || secrets.JWT_SECRET }}
-          INTERNAL_AUTH_SECRET: ${{ vars.INTERNAL_AUTH_SECRET || secrets.INTERNAL_AUTH_SECRET }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $argList = @('-NoProfile','-ExecutionPolicy','Bypass','-File','deploy/render-env.ps1','-BaseFile','deploy/dev.env','-Output','deploy/runtime.env','-KeysFile','deploy/runtime-keys.txt','-OptionalKeysFile','deploy/optional-keys.txt','-AliasFile','deploy/aliases.txt','-VariableKeysFile','deploy/variable-keys.txt')
-          if (-not [string]::IsNullOrWhiteSpace($env:SECRETS_FILE)) { $argList += @('-SecretsFile', $env:SECRETS_FILE) }
-          if (-not [string]::IsNullOrWhiteSpace($env:SECRETS_DIR)) { $argList += @('-SecretsDir', $env:SECRETS_DIR) }
-          & powershell.exe @argList
-          if ($LASTEXITCODE -ne 0) { throw '환경 파일을 만들지 못했습니다.' }
       - name: 서비스 배포
         shell: powershell
         env:
@@ -45,12 +25,17 @@ jobs:
           COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME || 'deploy-service' }}
           DOCKER_NETWORK: ${{ vars.DOCKER_NETWORK || 'louiekury-network' }}
           AUTH_KEYS_DIR: ${{ vars.AUTH_KEYS_DIR || 'C:/ProgramData/KJH/Auth/keys' }}
+          SERVER_PORT: ${{ vars.SERVER_PORT || secrets.SERVER_PORT }}
+          SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE || secrets.SPRING_PROFILES_ACTIVE }}
+          GATEWAY_BFF_LOGIN_MODE: ${{ vars.GATEWAY_BFF_LOGIN_MODE || secrets.GATEWAY_BFF_LOGIN_MODE }}
+          EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: ${{ vars.EUREKA_CLIENT_SERVICEURL_DEFAULTZONE || secrets.EUREKA_CLIENT_SERVICEURL_DEFAULTZONE }}
+          EUREKA_INSTANCE_HOSTNAME: ${{ vars.EUREKA_INSTANCE_HOSTNAME || secrets.EUREKA_INSTANCE_HOSTNAME }}
+          DATA_SERVER_HOST: ${{ vars.DATA_SERVER_HOST || secrets.DATA_SERVER_HOST }}
+          REDIS_PORT: ${{ vars.REDIS_PORT || secrets.REDIS_PORT }}
+          REDIS_PASSWORD: ${{ vars.REDIS_PASSWORD || secrets.REDIS_PASSWORD }}
+          JWT_SECRET: ${{ vars.JWT_SECRET || secrets.JWT_SECRET }}
+          INTERNAL_AUTH_SECRET: ${{ vars.INTERNAL_AUTH_SECRET || secrets.INTERNAL_AUTH_SECRET }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:RUNTIME_ENV_FILE = (Resolve-Path -LiteralPath deploy/runtime.env).Path.Replace('\', '/')
           docker compose -f deploy/service.yml up -d --no-deps --pull always --wait gateway
           if ($LASTEXITCODE -ne 0) { throw '배포에 실패했습니다.' }
-      - name: 런타임 파일 삭제
-        if: always()
-        shell: powershell
-        run: Remove-Item -LiteralPath deploy/runtime.env -Force -ErrorAction SilentlyContinue
