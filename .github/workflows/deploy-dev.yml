@@ -33,7 +33,11 @@ jobs:
           INTERNAL_AUTH_SECRET: ${{ vars.INTERNAL_AUTH_SECRET || secrets.INTERNAL_AUTH_SECRET }}
         run: |
           $ErrorActionPreference = 'Stop'
-          powershell -NoProfile -ExecutionPolicy Bypass -File deploy/render-env.ps1 -BaseFile deploy/dev.env -Output deploy/runtime.env -KeysFile deploy/runtime-keys.txt -OptionalKeysFile deploy/optional-keys.txt -AliasFile deploy/aliases.txt -VariableKeysFile deploy/variable-keys.txt -SecretsFile "$env:SECRETS_FILE" -SecretsDir "$env:SECRETS_DIR"
+          $argList = @('-NoProfile','-ExecutionPolicy','Bypass','-File','deploy/render-env.ps1','-BaseFile','deploy/dev.env','-Output','deploy/runtime.env','-KeysFile','deploy/runtime-keys.txt','-OptionalKeysFile','deploy/optional-keys.txt','-AliasFile','deploy/aliases.txt','-VariableKeysFile','deploy/variable-keys.txt')
+          if (-not [string]::IsNullOrWhiteSpace($env:SECRETS_FILE)) { $argList += @('-SecretsFile', $env:SECRETS_FILE) }
+          if (-not [string]::IsNullOrWhiteSpace($env:SECRETS_DIR)) { $argList += @('-SecretsDir', $env:SECRETS_DIR) }
+          & powershell.exe @argList
+          if ($LASTEXITCODE -ne 0) { throw '환경 파일을 만들지 못했습니다.' }
       - name: 서비스 배포
         shell: powershell
         env:
