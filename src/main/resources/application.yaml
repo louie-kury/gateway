@@ -45,10 +45,10 @@ spring:
               predicates:
                 - Path=/board-service/api/**
 
-#            - id: moderation-service
-#              uri: lb://moderation-service
-#              predicates:
-#                - Path=/moderation-service/api/**
+            - id: moderation-service
+              uri: lb://moderation-service
+              predicates:
+                - Path=/moderation-service/api/**
 
             - id: pet-service
               uri: lb://pet-service
@@ -69,7 +69,7 @@ spring:
               uri: lb://notification-service
               predicates:
                 - Path=/notification-service/api/**
-#
+
 #            - id: matching-service
 #              uri: lb://matching-service
 #              predicates:
