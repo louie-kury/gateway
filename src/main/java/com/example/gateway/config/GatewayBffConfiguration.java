@@ -18,9 +18,14 @@ public class GatewayBffConfiguration {
             Environment environment,
             @Value("${server.forward-headers-strategy:none}") String forwardHeadersStrategy) {
         var mode = properties.getLoginMode();
-        if (mode == null || (mode == BffLoginGatewayFilter.LoginMode.DIRECT
-                && (!environment.acceptsProfiles(Profiles.of("local", "dev"))
-                || environment.acceptsProfiles(Profiles.of("prod", "production"))))) {
+        boolean development = environment.acceptsProfiles(Profiles.of("local", "dev"))
+                && !environment.acceptsProfiles(Profiles.of("prod", "production"));
+        // 개발 PC compose가 login-mode=bff만 남기고 키·피어를 비우면 로그인이 503으로 막힌다.
+        // local·dev에서는 그 미설정을 직접 로그인으로 본다. 운영 프로필은 기존처럼 거부한다.
+        if (development && !bffReady(properties)) {
+            mode = BffLoginGatewayFilter.LoginMode.DIRECT;
+        }
+        if (mode == null || (mode == BffLoginGatewayFilter.LoginMode.DIRECT && !development)) {
             throw new IllegalStateException("직접 로그인은 local·dev 프로필에서만 사용할 수 있습니다.");
         }
         if (!"none".equalsIgnoreCase(forwardHeadersStrategy)) {
@@ -37,5 +42,10 @@ public class GatewayBffConfiguration {
             }
         }
         return new BffLoginGatewayFilter(key, properties.getAllowedPeers(), mode);
+    }
+
+    private static boolean bffReady(GatewayBffProperties properties) {
+        String key = properties.getInternalKey();
+        return key != null && !key.isBlank() && !properties.getAllowedPeers().isEmpty();
     }
 }
