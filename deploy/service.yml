@@ -1,0 +1,13 @@
+services:
+  gateway:
+    image: ${DEPLOY_IMAGE:?Set DEPLOY_IMAGE}
+    container_name: gateway
+    env_file:
+      - ${RUNTIME_ENV_FILE:?Set RUNTIME_ENV_FILE}
+    ports:
+      - "8080:8080"
+    networks: [app]
+networks:
+  app:
+    name: ${DOCKER_NETWORK:-louiekury-network}
+    external: true
