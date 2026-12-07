@@ -38,6 +38,7 @@ public class ServiceApiDocsProxyController {
 	private final WebClient webClient;
 	private final ServiceApiDocsCatalog catalog;
 	private final JsonMapper jsonMapper = JsonMapper.builder().build();
+	private final GatewayOpenApiRewriter openApiRewriter = new GatewayOpenApiRewriter(jsonMapper);
 
 	ServiceApiDocsProxyController(@LoadBalanced WebClient.Builder loadBalancedWebClientBuilder, ServiceApiDocsCatalog catalog) {
 		this.webClient = loadBalancedWebClientBuilder.build();
@@ -101,7 +102,7 @@ public class ServiceApiDocsProxyController {
 				servers.add(server);
 				object.set("servers", servers);
 				addGatewayAuthentication(object, serviceId);
-				return jsonMapper.writeValueAsString(object);
+				return openApiRewriter.rewrite(jsonMapper.writeValueAsString(object), "/" + serviceId);
 			}
 		} catch (RuntimeException ignored) {
 			return body;
@@ -111,7 +112,7 @@ public class ServiceApiDocsProxyController {
 
     private void addGatewayAuthentication(ObjectNode document, String serviceId) {
         var bearer = document.withObject("components").withObject("securitySchemes")
-                .putObject("gatewayBearer");
+                .putObject(GatewayOpenApiRewriter.ACCESS_TOKEN_SCHEME);
         bearer.put("type", "http");
         bearer.put("scheme", "bearer");
         bearer.put("bearerFormat", "JWT");
@@ -134,7 +135,7 @@ public class ServiceApiDocsProxyController {
                 if (AccessIdentityGatewayFilter.requiresAccessToken(
                         HttpMethod.valueOf(operation.getKey().toUpperCase(Locale.ROOT)),
                         "/" + serviceId + path.getKey().replaceAll("\\{[^/{}]+\\}", "example"))) {
-                    security.addObject().putArray("gatewayBearer");
+                    security.addObject().putArray(GatewayOpenApiRewriter.ACCESS_TOKEN_SCHEME);
                 }
             }
         }

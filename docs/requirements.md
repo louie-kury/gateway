@@ -317,7 +317,7 @@ Auth의 계정·비밀번호 검증과 응답을 그대로 전달한다. 경로 
 개발 환경에서 토큰을 받아 다른 서비스 API를 검증하기 위한 승인된 예외다.
 실제 BFF의 세션·쿠키·토큰 보관과 운영 TLS 검증을 대체하지 않는다.
 
-Gateway는 중계한 서비스 문서에 공통 HTTP Bearer 스키마 `gatewayBearer`를 추가하고,
+Gateway는 중계한 서비스 문서에 공통 HTTP Bearer 스키마 `accessToken`을 추가하고,
 기존 사용자 Access Token 보호 정책과 같은 메서드·경로에 적용한다. 공개 로그인·가입 경로는
 Bearer를 요구하지 않으며 Member 내부 서비스 인증 계약은 변경하지 않는다.
 Swagger의 Authorize에 Access Token 문자열을 입력하면 같은 Gateway의 서비스 API 요청에서 공유한다.
