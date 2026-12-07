@@ -18,15 +18,15 @@ public class GatewayBffConfiguration {
             Environment environment,
             @Value("${server.forward-headers-strategy:none}") String forwardHeadersStrategy) {
         var mode = properties.getLoginMode();
-        boolean development = environment.acceptsProfiles(Profiles.of("local", "dev"))
+        boolean development = environment.acceptsProfiles(Profiles.of("local", "dev", "docker"))
                 && !environment.acceptsProfiles(Profiles.of("prod", "production"));
-        // 개발 PC compose가 login-mode=bff만 남기고 키·피어를 비우면 로그인이 503으로 막힌다.
-        // local·dev에서는 그 미설정을 직접 로그인으로 본다. 운영 프로필은 기존처럼 거부한다.
+        // 개발 PC compose는 프로필이 docker이고 로그인 모드는 bff, 키·피어는 비어 있다.
+        // 그 조합이면 재배포 때마다 로그인이 503으로 돌아간다. local·dev·docker에서는 직접 로그인으로 본다.
         if (development && !bffReady(properties)) {
             mode = BffLoginGatewayFilter.LoginMode.DIRECT;
         }
         if (mode == null || (mode == BffLoginGatewayFilter.LoginMode.DIRECT && !development)) {
-            throw new IllegalStateException("직접 로그인은 local·dev 프로필에서만 사용할 수 있습니다.");
+            throw new IllegalStateException("직접 로그인은 local·dev·docker 프로필에서만 사용할 수 있습니다.");
         }
         if (!"none".equalsIgnoreCase(forwardHeadersStrategy)) {
             throw new IllegalStateException("BFF 피어 검증에는 server.forward-headers-strategy=none이 필요합니다.");

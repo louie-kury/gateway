@@ -20,7 +20,7 @@ class GatewayBffConfigurationTest {
             .withBean(GatewayAuthProperties.class);
 
     @ParameterizedTest
-    @ValueSource(strings = {"local", "dev"})
+    @ValueSource(strings = {"local", "dev", "docker"})
     void directLoginCanStartWithoutBffSecretsInDevelopment(String profile) {
         context.withPropertyValues("spring.profiles.active=" + profile, "gateway.bff.login-mode=direct")
                 .run(application -> {
@@ -37,7 +37,7 @@ class GatewayBffConfigurationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"default", "test", "prod", "production", "local,prod", "dev,production"})
+    @ValueSource(strings = {"default", "test", "prod", "production", "local,prod", "dev,production", "docker,prod"})
     void directLoginCannotBeEnabledOutsideDevelopmentOrAlongsideProduction(String profile) {
         context.withPropertyValues("spring.profiles.active=" + profile, "gateway.bff.login-mode=direct")
                 .run(application -> assertThat(application).hasFailed());
@@ -50,7 +50,7 @@ class GatewayBffConfigurationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"local", "dev"})
+    @ValueSource(strings = {"local", "dev", "docker"})
     void developmentWithoutBffSecretsUsesDirectLogin(String profile) {
         context.withPropertyValues("spring.profiles.active=" + profile, "gateway.bff.login-mode=bff")
                 .run(application -> {
