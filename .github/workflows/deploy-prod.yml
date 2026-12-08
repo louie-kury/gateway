@@ -51,7 +51,14 @@ jobs:
           for name in $names; do
             value="${!name-}"
             if [[ -n "$value" ]]; then
-              printf '%s=%s\n' "$name" "$value" >> "$work/actions.env"
+              # Compose가 비밀값을 변수나 이스케이프 문자로 재해석하지 않도록 보존한다.
+              value="${value//\\/\\\\}"
+              value="${value//\"/\\\"}"
+              value="${value//\$/\\\$}"
+              value="${value//$'\n'/\\n}"
+              value="${value//$'\r'/\\r}"
+              value="${value//$'\t'/\\t}"
+              printf '%s="%s"\n' "$name" "$value" >> "$work/actions.env"
             fi
           done
           remote=$("${ssh_base[@]}" "$EC2_USER@$EC2_HOST" mktemp -d)

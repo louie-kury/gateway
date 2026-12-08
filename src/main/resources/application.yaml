@@ -122,7 +122,7 @@ gateway:
     issuer: ${AUTH_LOGIN_JWT_ISSUER:https://auth.dev.pawintok.com}
     audience: ${AUTH_LOGIN_JWT_AUDIENCE:pawintok-gateway-dev}
     jwks-uri: ${GATEWAY_AUTH_JWKS_URI:http://auth-service:8080/.well-known/jwks.json}
-    internal-token-secret: ${INTERNAL_JWT_SECRET:}
+    internal-token-secret: ${INTERNAL_JWT_SECRET:${GATEWAY_INTERNAL_TOKEN_SECRET:}}
     internal-token-ttl: 60s
 
 ---
