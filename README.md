@@ -15,11 +15,10 @@
 
 ## 내 PC 실행
 
-내 PC의 PowerShell에서 저장소 루트를 기준으로 실행한다. Java toolchain과 의존성은 `build.gradle`, Gradle 실행 환경은 Wrapper를 확인한다. 예시 설정은 Auth 개발 계약의 RS256/JWKS 검증용이다. 내 PC에서는 실제 접근 가능한 Auth 내부 JWKS 주소를 `GATEWAY_AUTH_JWKS_URI`로 지정한다. `issuer`와 `audience`는 토큰 발급 설정과 일치해야 한다.
+내 PC의 PowerShell에서 저장소 루트를 기준으로 실행한다. Spring 설정은 `src/main/resources/application.yaml`에 있다. 로컬 프로필은 저장소 루트의 `.env.local`을 Java 프로퍼티 형식으로 읽는다. 업무 서비스와 공유하는 `GATEWAY_INTERNAL_TOKEN_SECRET`과 내 PC에서 접근 가능한 `GATEWAY_AUTH_JWKS_URI`는 환경변수 또는 이 파일에 설정한다. `issuer`와 `audience`는 Auth의 토큰 발급 설정과 일치해야 한다.
 
-```bash
-cp application-local.example.yaml application-local.yaml
-./gradlew.bat bootRun --no-daemon
+```powershell
+.\gradlew.bat bootRun --no-daemon
 ```
 
 내 PC에서 실행한 Swagger UI는 http://localhost:8080/swagger-ui/index.html이다. 개발 배포 흐름은 [개발 워크플로](docs/workflow.md#개발-배포), 외부 경로와 공개 조건은 [서버별 라우팅](docs/requirements.md#서버별-라우팅)을 따른다.
@@ -61,9 +60,9 @@ Auth는 `X-Auth-Service-Key`로 같은 전용 비밀값을 전달하며 Gateway�
 허용 경로·키 분리·오류와 Nginx HTTPS 배포 조건은 [서비스 인증 계약](docs/requirements.md#auth-서비스의-member-내부-api-호출-25)을 따른다.
 Auth의 실제 가입 호출 전환은 Auth #40의 범위다.
 
-내 PC의 Git Bash에서 JDK 17로 전체 회귀·패키징을 확인한다.
+내 PC의 Git Bash에서 JDK 17로 실행 JAR를 빌드한다.
 
 ```bash
 export JAVA_HOME='C:/Program Files/Java/jdk-17'
-./gradlew.bat clean test bootJar --no-daemon
+./gradlew.bat clean bootJar --no-daemon
 ```

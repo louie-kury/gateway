@@ -22,16 +22,10 @@
 
 내 PC의 PowerShell에서 저장소 루트를 기준으로 실행한다. Java toolchain과 현재 CI는 JDK 17 기준이며 Gradle 실행 환경은 저장소 Wrapper 요구사항도 확인한다.
 
-관련 기존 테스트를 실행할 때는 필요한 테스트를 선택한다.
+내 PC의 저장소 루트에서 CI와 같은 패키징 명령을 실행한다.
 
 ```powershell
-.\gradlew.bat test --tests 'com.example.gateway.adapter.in.web.AccessIdentityGatewayFilterTest'
-```
-
-전체 회귀 검사와 패키징이 필요한 변경에는 내 PC의 같은 위치에서 현재 CI와 같은 검사를 실행한다.
-
-```powershell
-.\gradlew.bat clean test bootJar --no-daemon
+.\gradlew.bat clean bootJar --no-daemon
 ```
 
 새 비단순 로직에는 테스트나 자체 검사를 남긴다. 문서만 변경하면 링크·내용·diff를 검사한다. 외부 연동 검사는 연결 대상을 먼저 확인하고 단위 검사와 구분한다. 배포 DB에 fixture를 넣거나 기존 데이터를 임의로 삭제하지 않는다.

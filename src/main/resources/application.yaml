@@ -70,11 +70,11 @@ spring:
               predicates:
                 - Path=/notification-service/api/**
 
-#            - id: matching-service
-#              uri: lb://matching-service
-#              predicates:
-#                - Path=/matching-service/api/**
-#
+            - id: matching-service
+              uri: lb://matching-service
+              predicates:
+                - Path=/matching-service/api/**
+
 #            - id: clinic-service
 #              uri: lb://clinic-service
 #              predicates:
@@ -119,8 +119,44 @@ gateway:
     internal-key: ${GATEWAY_BFF_INTERNAL_KEY:}
     allowed-peers: ${GATEWAY_BFF_ALLOWED_PEERS:}
   auth:
-    issuer: ${GATEWAY_AUTH_ISSUER:https://auth.dev.example.invalid}
-    audience: ${GATEWAY_AUTH_AUDIENCE:gateway-dev}
+    issuer: ${GATEWAY_AUTH_ISSUER:https://auth.dev.pawintok.com}
+    audience: ${GATEWAY_AUTH_AUDIENCE:pawintok-gateway-dev}
     jwks-uri: ${GATEWAY_AUTH_JWKS_URI:http://auth-service:8080/.well-known/jwks.json}
     internal-token-secret: ${GATEWAY_INTERNAL_TOKEN_SECRET:}
     internal-token-ttl: 60s
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "local | dev"
+  cloud:
+    gateway:
+      server:
+        webflux:
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowed-origins:
+                  - http://localhost:3000
+                  - http://127.0.0.1:3000
+                allowed-methods:
+                  - GET
+                  - POST
+                  - PUT
+                  - PATCH
+                  - DELETE
+                  - OPTIONS
+                allowed-headers: "*"
+                max-age: 3600
+
+gateway:
+  bff:
+    login-mode: ${GATEWAY_BFF_LOGIN_MODE:direct}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+    import: "optional:file:./.env.local[.properties]"
