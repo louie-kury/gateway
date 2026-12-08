@@ -386,7 +386,7 @@ function Invoke-G28Login {
     $originalEnvironment = Get-LoginEnvironment $original
     Assert-LoginCheck ($media.State.Running -and $media.NetworkSettings.Networks.$networkName -and
         -not [string]::IsNullOrWhiteSpace($mediaEnvironment.MEDIA_INTERNAL_TOKEN_SECRET) -and
-        $mediaEnvironment.MEDIA_INTERNAL_TOKEN_SECRET -ceq $originalEnvironment.GATEWAY_INTERNAL_TOKEN_SECRET) 'media-shared-key'
+        $mediaEnvironment.MEDIA_INTERNAL_TOKEN_SECRET -ceq $originalEnvironment.INTERNAL_JWT_SECRET) 'media-shared-key'
     $script:loginStage = 'redis-provider'
     $redis = Get-LoginRedis $authEnv
     $script:loginStage = 'redis-decoder-readiness'

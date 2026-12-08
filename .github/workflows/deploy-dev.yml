@@ -27,10 +27,14 @@ jobs:
           SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE }}
           GATEWAY_BFF_LOGIN_MODE: ${{ vars.GATEWAY_BFF_LOGIN_MODE }}
           DATA_SERVER_HOST: ${{ secrets.DATA_SERVER_HOST }}
-          REDIS_PORT: ${{ secrets.REDIS_PORT }}
+          REDIS_PORT: ${{ vars.REDIS_PORT }}
           REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
-          INTERNAL_AUTH_SECRET: ${{ secrets.INTERNAL_AUTH_SECRET }}
+          AUTH_GATEWAY_SHARED_SECRET: ${{ secrets.AUTH_GATEWAY_SHARED_SECRET }}
+          INTERNAL_JWT_SECRET: ${{ secrets.INTERNAL_JWT_SECRET }}
+          AUTH_LOGIN_JWT_ISSUER: ${{ vars.AUTH_LOGIN_JWT_ISSUER }}
+          AUTH_LOGIN_JWT_AUDIENCE: ${{ vars.AUTH_LOGIN_JWT_AUDIENCE }}
+          GATEWAY_AUTH_JWKS_URI: ${{ vars.GATEWAY_AUTH_JWKS_URI }}
         run: |
           $ErrorActionPreference = 'Stop'
           docker compose -f deploy/service.yml up -d --no-deps --pull always --wait gateway
