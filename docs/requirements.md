@@ -104,7 +104,7 @@ Auth 기준 문서는 [API](https://github.com/louie-kury/KJH-auth-service/blob/
 | 사용자 ID | 검증한 Auth JWT의 sub 문자열을 `X-Account-Id` 하나로 전달한다. 현재 Auth 발급값은 account.uuid다. |
 | 내부 토큰 | `X-Internal-Token` 하나에 서명한 compact JWT를 전달한다. Bearer 접두사를 붙이지 않는다. |
 | 외부 입력 | 외부 `X-Account-Id`·`X-Internal-Token`은 중복을 포함해 제거한 뒤 Gateway 값으로 재설정한다. 공개 요청에서는 두 헤더를 제거하며 내부 토큰을 발급하지 않는다. |
-| 키 설정 | Gateway의 `gateway.auth.internal-token-secret`, 배포 환경변수 `GATEWAY_INTERNAL_TOKEN_SECRET`을 사용한다. 수신 서비스도 동일한 키 바이트로 검증한다. 실제 비밀값은 승인된 서버 설정으로 주입하고 문서·이슈·로그에 기록하지 않는다. |
+| 키 설정 | Gateway의 `gateway.auth.internal-token-secret`, 배포 환경변수 `INTERNAL_JWT_SECRET`을 사용한다. 수신 서비스도 동일한 키 바이트로 검증한다. 실제 비밀값은 승인된 서버 설정으로 주입하고 문서·이슈·로그에 기록하지 않는다. |
 | 키 해석 | 설정 문자열을 그대로 UTF-8 바이트로 변환한다. Base64 디코딩이나 trim을 하지 않는다. Base64처럼 보이는 문자열도 문자열 자체의 UTF-8 바이트를 사용한다. |
 | 키 길이 | UTF-8 변환 후 최소 32바이트다. 글자 수가 아닌 바이트 수이며 길이만으로 난수 품질을 보장하지 않는다. 안전하게 생성한 전용 비밀값을 사용한다. |
 | TTL | `gateway.auth.internal-token-ttl`의 기본값과 현재 운영 기준은 60초다. 현재 설정 검증 범위는 양수·최대 5분(300초)이며 null이면 60초를 사용한다. JWT 시각은 초 단위이고 소수초 설정은 별도로 제한하지 않으므로 운영 인계 값은 현재의 60초를 유지한다. 임의로 수명을 늘리지 않는다. |
@@ -184,7 +184,7 @@ Auth #40의 가입 연동은 후속 작업이며, 사용자 프로필 GET·PATCH
 | `GET /member-service/api/internal/nicknames/availability?nickname=Hello` | `nicknames:read` |
 
 - Auth는 각 요청의 `X-Auth-Service-Key`에 전용 비밀값 하나를 전달한다. Gateway 설정은
-  `gateway.auth-service.key`, 환경변수는 `GATEWAY_AUTH_SERVICE_KEY`다.
+  `gateway.auth-service.key`, 환경변수는 `AUTH_GATEWAY_SHARED_SECRET`다.
 - 비밀값은 공백·쉼표 없는 출력 가능한 ASCII 32바이트 이상으로 정하며 BFF 키·내부 JWT 서명 키와 분리한다.
   설정이 없거나 빈 문자열이면 기동을 유지하고 허용된 내부 요청만 503으로 거부한다.
   주입한 값의 형식이 잘못됐거나 다른 키를 재사용하면 기동을 거부한다.

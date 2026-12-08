@@ -113,16 +113,16 @@ springdoc:
 
 gateway:
   auth-service:
-    key: ${GATEWAY_AUTH_SERVICE_KEY:}
+    key: ${AUTH_GATEWAY_SHARED_SECRET:}
   bff:
     login-mode: ${GATEWAY_BFF_LOGIN_MODE:bff}
     internal-key: ${GATEWAY_BFF_INTERNAL_KEY:}
     allowed-peers: ${GATEWAY_BFF_ALLOWED_PEERS:}
   auth:
-    issuer: ${GATEWAY_AUTH_ISSUER:https://auth.dev.pawintok.com}
-    audience: ${GATEWAY_AUTH_AUDIENCE:pawintok-gateway-dev}
+    issuer: ${AUTH_LOGIN_JWT_ISSUER:https://auth.dev.pawintok.com}
+    audience: ${AUTH_LOGIN_JWT_AUDIENCE:pawintok-gateway-dev}
     jwks-uri: ${GATEWAY_AUTH_JWKS_URI:http://auth-service:8080/.well-known/jwks.json}
-    internal-token-secret: ${GATEWAY_INTERNAL_TOKEN_SECRET:}
+    internal-token-secret: ${INTERNAL_JWT_SECRET:${GATEWAY_INTERNAL_TOKEN_SECRET:}}
     internal-token-ttl: 60s
 
 ---
@@ -136,7 +136,7 @@ spring:
         webflux:
           globalcors:
             cors-configurations:
-              '[/**]':
+              "[/**]":
                 allowed-origins:
                   - http://localhost:3000
                   - http://127.0.0.1:3000

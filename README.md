@@ -15,7 +15,7 @@
 
 ## 내 PC 실행
 
-내 PC의 PowerShell에서 저장소 루트를 기준으로 실행한다. Spring 설정은 `src/main/resources/application.yaml`에 있다. 로컬 프로필은 저장소 루트의 `.env.local`을 Java 프로퍼티 형식으로 읽는다. 업무 서비스와 공유하는 `GATEWAY_INTERNAL_TOKEN_SECRET`과 내 PC에서 접근 가능한 `GATEWAY_AUTH_JWKS_URI`는 환경변수 또는 이 파일에 설정한다. `issuer`와 `audience`는 Auth의 토큰 발급 설정과 일치해야 한다.
+내 PC의 PowerShell에서 저장소 루트를 기준으로 실행한다. Spring 설정은 `src/main/resources/application.yaml`에 있다. 로컬 프로필은 저장소 루트의 `.env.local`을 Java 프로퍼티 형식으로 읽는다. 업무 서비스와 공유하는 `INTERNAL_JWT_SECRET`과 내 PC에서 접근 가능한 `GATEWAY_AUTH_JWKS_URI`는 환경변수 또는 이 파일에 설정한다. `issuer`와 `audience`는 Auth의 토큰 발급 설정과 일치해야 한다.
 
 ```powershell
 .\gradlew.bat bootRun --no-daemon
@@ -54,7 +54,7 @@ GATEWAY_BFF_LOGIN_MODE=bff ./gradlew.bat bootRun --no-daemon
 
 ## Auth의 Member 내부 API 호출
 
-Auth 프로필 생성·닉네임 조회에는 `GATEWAY_AUTH_SERVICE_KEY`를 주입한다.
+Auth 프로필 생성·닉네임 조회에는 `AUTH_GATEWAY_SHARED_SECRET`를 주입한다.
 Auth는 `X-Auth-Service-Key`로 같은 전용 비밀값을 전달하며 Gateway가 경로별 권한의 60초 내부 JWT로 바꾼다.
 키가 준비되지 않으면 해당 내부 API만 503으로 차단한다.
 허용 경로·키 분리·오류와 Nginx HTTPS 배포 조건은 [서비스 인증 계약](docs/requirements.md#auth-서비스의-member-내부-api-호출-25)을 따른다.

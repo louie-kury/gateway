@@ -72,11 +72,11 @@ function Assert-HttpsAuthDisabled {
 
 function Get-HttpsEnvironment {
     param($Source, [string]$Password)
-    $allowed = @('GATEWAY_INTERNAL_TOKEN_SECRET', 'GATEWAY_AUTH_ISSUER', 'GATEWAY_AUTH_AUDIENCE',
+    $allowed = @('INTERNAL_JWT_SECRET', 'AUTH_LOGIN_JWT_ISSUER', 'AUTH_LOGIN_JWT_AUDIENCE',
         'GATEWAY_AUTH_JWKS_URI', 'EUREKA_CLIENT_SERVICEURL_DEFAULTZONE', 'SPRING_DATA_REDIS_HOST',
         'SPRING_DATA_REDIS_PORT', 'SPRING_DATA_REDIS_USERNAME', 'SPRING_DATA_REDIS_PASSWORD')
     $environment = @($Source.Config.Env | Where-Object { ($_.Split('=', 2))[0] -in $allowed })
-    $keys = @($environment | Where-Object { $_.StartsWith('GATEWAY_INTERNAL_TOKEN_SECRET=') })
+    $keys = @($environment | Where-Object { $_.StartsWith('INTERNAL_JWT_SECRET=') })
     if (-not $Password -or $Password -match '[\r\n]' -or $keys.Count -ne 1 -or
         [Text.Encoding]::UTF8.GetByteCount(($keys[0].Split('=', 2))[1]) -lt 32 -or
         @($environment | Where-Object { $_ -match '[\r\n]' }).Count -ne 0 -or
