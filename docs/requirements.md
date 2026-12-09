@@ -54,6 +54,7 @@
 | POST | `/auth-service/api/auth/signup/email/verify` |
 | POST | `/auth-service/api/auth/signup/email/proof/revoke` |
 | GET | `/board-service/api/boards` |
+| GET | `/board-service/api/categories` |
 | GET | `/board-service/api/posts` |
 | GET | `/board-service/api/posts/{postId}` |
 
