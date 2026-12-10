@@ -131,10 +131,10 @@ public class ServiceApiDocsProxyController {
                         || !(operation.getValue() instanceof ObjectNode definition)) {
                     continue;
                 }
-                var security = definition.putArray("security");
-                if (AccessIdentityGatewayFilter.requiresAccessToken(
-                        HttpMethod.valueOf(operation.getKey().toUpperCase(Locale.ROOT)),
-                        "/" + serviceId + path.getKey().replaceAll("\\{[^/{}]+\\}", "example"))) {
+                ArrayNode security = definition.putArray("security");
+                HttpMethod method = HttpMethod.valueOf(operation.getKey().toUpperCase(Locale.ROOT));
+                String gatewayPath = "/" + serviceId + path.getKey().replaceAll("\\{[^/{}]+\\}", "example");
+                if (AccessIdentityGatewayFilter.requiresAccessToken(method, gatewayPath)) {
                     security.addObject().putArray(GatewayOpenApiRewriter.ACCESS_TOKEN_SCHEME);
                 }
             }
