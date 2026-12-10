@@ -88,6 +88,7 @@ eureka:
       defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://localhost:8761/eureka/}
     initial-instance-info-replication-interval-seconds: 2
   instance:
+    instance-id: ${spring.cloud.client.hostname}:${spring.application.name}
     prefer-ip-address: false
     hostname: ${EUREKA_INSTANCE_HOSTNAME:localhost}
 
