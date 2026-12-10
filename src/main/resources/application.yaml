@@ -1,11 +1,13 @@
 server:
   port: 8080
+  # BFF 신뢰 피어는 전달 헤더가 아닌 직접 연결 주소로 판별한다.
+  forward-headers-strategy: none
 
 spring:
   application:
     name: gateway
   profiles:
-    active: local
+    default: local
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -43,10 +45,10 @@ spring:
               predicates:
                 - Path=/board-service/api/**
 
-#            - id: moderation-service
-#              uri: lb://moderation-service
-#              predicates:
-#                - Path=/moderation-service/api/**
+            - id: moderation-service
+              uri: lb://moderation-service
+              predicates:
+                - Path=/moderation-service/api/**
 
             - id: pet-service
               uri: lb://pet-service
@@ -67,16 +69,16 @@ spring:
               uri: lb://notification-service
               predicates:
                 - Path=/notification-service/api/**
-#
-#            - id: matching-service
-#              uri: lb://matching-service
-#              predicates:
-#                - Path=/matching-service/api/**
-#
-#            - id: clinic-service
-#              uri: lb://clinic-service
-#              predicates:
-#                - Path=/clinic-service/api/**
+
+            - id: matching-service
+              uri: lb://matching-service
+              predicates:
+                - Path=/matching-service/api/**
+
+            - id: clinic-service
+              uri: lb://clinic-service
+              predicates:
+                - Path=/clinic-service/api/**
 
 eureka:
   client:
@@ -110,7 +112,54 @@ springdoc:
     enabled: false
 
 gateway:
+  auth-service:
+    key: ${AUTH_GATEWAY_SHARED_SECRET:}
+  bff:
+    login-mode: ${GATEWAY_BFF_LOGIN_MODE:bff}
+    internal-key: ${GATEWAY_BFF_INTERNAL_KEY:}
+    allowed-peers: ${GATEWAY_BFF_ALLOWED_PEERS:}
   auth:
-    access-token-secret: ${GATEWAY_ACCESS_TOKEN_SECRET:}
-    internal-token-secret: ${GATEWAY_INTERNAL_TOKEN_SECRET:}
+    issuer: ${AUTH_LOGIN_JWT_ISSUER:https://auth.dev.pawintok.com}
+    audience: ${AUTH_LOGIN_JWT_AUDIENCE:pawintok-gateway-dev}
+    jwks-uri: ${GATEWAY_AUTH_JWKS_URI:http://auth-service:8080/.well-known/jwks.json}
+    session-check-uri: ${GATEWAY_AUTH_SESSION_CHECK_URI:http://auth-service:8080/internal/auth/sessions/check}
+    # Auth의 AUTH_SESSION_INTERNAL_KEY와 같은 Gateway–Auth 전용 비밀값. 비어 있으면 보호 요청은 503이다.
+    session-check-key: ${AUTH_SESSION_INTERNAL_KEY:}
+    internal-token-secret: ${INTERNAL_JWT_SECRET:${GATEWAY_INTERNAL_TOKEN_SECRET:}}
     internal-token-ttl: 60s
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "local | dev"
+  cloud:
+    gateway:
+      server:
+        webflux:
+          globalcors:
+            cors-configurations:
+              "[/**]":
+                allowed-origins:
+                  - http://localhost:3000
+                  - http://127.0.0.1:3000
+                allowed-methods:
+                  - GET
+                  - POST
+                  - PUT
+                  - PATCH
+                  - DELETE
+                  - OPTIONS
+                allowed-headers: "*"
+                max-age: 3600
+
+gateway:
+  bff:
+    login-mode: ${GATEWAY_BFF_LOGIN_MODE:direct}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+    import: "optional:file:./.env.local[.properties]"

@@ -5,37 +5,82 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: compose-deploy-prod
+  group: deploy-prod-gateway
   cancel-in-progress: false
 jobs:
   deploy:
     if: github.ref_name == 'main'
     runs-on: ubuntu-latest
+    environment: prod
     steps:
-      - name: Compose 서비스 갱신
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: 운영 서버에 배포
         shell: bash
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
           SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
-          COMPOSE_DIR: ${{ vars.PROD_COMPOSE_DIR }}
-          COMPOSE_SERVICE: ${{ vars.COMPOSE_SERVICE || 'gateway' }}
-          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/gateway', secrets.DOCKER_USERNAME) }}:latest
+          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/gateway', secrets.DOCKER_USERNAME) }}:${{ vars.IMAGE_TAG || 'latest' }}
+          COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME || 'deploy-service' }}
+          DOCKER_NETWORK: ${{ vars.DOCKER_NETWORK || 'louiekury-network' }}
+          SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE }}
+          GATEWAY_BFF_LOGIN_MODE: ${{ vars.GATEWAY_BFF_LOGIN_MODE }}
+          DATA_SERVER_HOST: ${{ secrets.DATA_SERVER_HOST }}
+          REDIS_PORT: ${{ vars.REDIS_PORT || secrets.REDIS_PORT }}
+          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          AUTH_GATEWAY_SHARED_SECRET: ${{ secrets.AUTH_GATEWAY_SHARED_SECRET }}
+          INTERNAL_JWT_SECRET: ${{ secrets.INTERNAL_JWT_SECRET }}
+          AUTH_LOGIN_JWT_ISSUER: ${{ vars.AUTH_LOGIN_JWT_ISSUER }}
+          AUTH_LOGIN_JWT_AUDIENCE: ${{ vars.AUTH_LOGIN_JWT_AUDIENCE }}
+          GATEWAY_AUTH_JWKS_URI: ${{ vars.GATEWAY_AUTH_JWKS_URI }}
+          AUTH_SESSION_INTERNAL_KEY: ${{ secrets.AUTH_SESSION_INTERNAL_KEY }}
+          GATEWAY_AUTH_SESSION_CHECK_URI: ${{ vars.GATEWAY_AUTH_SESSION_CHECK_URI }}
         run: |
           set -euo pipefail
-          : "${EC2_HOST:?}" "${COMPOSE_DIR:?}" "${KNOWN_HOSTS:?}"
+          : "${EC2_HOST:?}" "${KNOWN_HOSTS:?}"
+          # 기존 컨테이너를 교체하기 전에 세션 확인 비밀값과 주소를 검사한다.
+          : "${AUTH_SESSION_INTERNAL_KEY:?prod Secret AUTH_SESSION_INTERNAL_KEY가 필요합니다}"
+          # Compose와 같은 기본 주소를 적용하고, 애플리케이션과 같은 조건으로 검사한다.
+          if ! java .github/scripts/SessionCheckUriProbe.java "${GATEWAY_AUTH_SESSION_CHECK_URI:-http://auth-service:8080/internal/auth/sessions/check}"; then
+            echo "::error::prod 변수 GATEWAY_AUTH_SESSION_CHECK_URI는 https:// 주소이거나 http://auth-service:8080 주소여야 합니다(#53)."
+            exit 1
+          fi
           install -d -m 700 ~/.ssh
           umask 077
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          printf -v remote_args '%q ' "$COMPOSE_DIR" "$COMPOSE_SERVICE" "$DEPLOY_IMAGE"
-          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy \
-            "$EC2_USER@$EC2_HOST" "bash -se -- $remote_args" <<'REMOTE'
+          ssh_base=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy)
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          umask 077
+          : > "$work/actions.env"
+          names="DEPLOY_IMAGE COMPOSE_PROJECT_NAME DOCKER_NETWORK $(grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*' deploy/service.yml | sed 's/\${//' | sort -u)"
+          for name in $names; do
+            value="${!name-}"
+            if [[ -n "$value" ]]; then
+              # Compose가 비밀값을 변수나 이스케이프 문자로 재해석하지 않도록 보존한다.
+              value="${value//\\/\\\\}"
+              value="${value//\"/\\\"}"
+              value="${value//\$/\\\$}"
+              value="${value//$'\n'/\\n}"
+              value="${value//$'\r'/\\r}"
+              value="${value//$'\t'/\\t}"
+              printf '%s="%s"\n' "$name" "$value" >> "$work/actions.env"
+            fi
+          done
+          remote=$("${ssh_base[@]}" "$EC2_USER@$EC2_HOST" mktemp -d)
+          scp -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy \
+            deploy/service.yml "$work/actions.env" "$EC2_USER@$EC2_HOST:$remote/"
+          "${ssh_base[@]}" "$EC2_USER@$EC2_HOST" "bash -se -- $(printf '%q ' "$remote" "gateway")" <<'REMOTE'
           set -euo pipefail
-          cd "$1"
-          service="$2"
-          image="$3"
-          printf 'services:\n  %s:\n    image: %s\n' "$service" "$image" |
-            docker compose -f docker-compose.yml -f - up -d --no-deps --pull always --wait "$service"
+          remote=$1
+          service=$2
+          docker compose --env-file "$remote/actions.env" -f "$remote/service.yml" up -d --no-deps --pull always --wait "$service"
+          rm -rf "$remote"
           REMOTE

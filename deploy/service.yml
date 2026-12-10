@@ -1,0 +1,28 @@
+services:
+  gateway:
+    image: ${DEPLOY_IMAGE:?Set DEPLOY_IMAGE}
+    container_name: gateway
+    environment:
+      SERVER_PORT: "${SERVER_PORT:-8080}"
+      SPRING_PROFILES_ACTIVE: "${SPRING_PROFILES_ACTIVE:?}"
+      GATEWAY_BFF_LOGIN_MODE: "${GATEWAY_BFF_LOGIN_MODE:?}"
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:-http://eureka:8761/eureka/}"
+      EUREKA_INSTANCE_HOSTNAME: "${EUREKA_INSTANCE_HOSTNAME:-gateway}"
+      REDIS_HOST: "${DATA_SERVER_HOST:?}"
+      REDIS_PORT: "${REDIS_PORT:?}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?}"
+      GATEWAY_ACCESS_TOKEN_SECRET: "${JWT_SECRET:?}"
+      AUTH_GATEWAY_SHARED_SECRET: "${AUTH_GATEWAY_SHARED_SECRET:?Set AUTH_GATEWAY_SHARED_SECRET}"
+      INTERNAL_JWT_SECRET: "${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET}"
+      AUTH_LOGIN_JWT_ISSUER: "${AUTH_LOGIN_JWT_ISSUER:-https://auth.dev.pawintok.com}"
+      AUTH_LOGIN_JWT_AUDIENCE: "${AUTH_LOGIN_JWT_AUDIENCE:-pawintok-gateway-dev}"
+      GATEWAY_AUTH_JWKS_URI: "${GATEWAY_AUTH_JWKS_URI:-http://auth-service:8080/.well-known/jwks.json}"
+      AUTH_SESSION_INTERNAL_KEY: "${AUTH_SESSION_INTERNAL_KEY:?Set AUTH_SESSION_INTERNAL_KEY}"
+      GATEWAY_AUTH_SESSION_CHECK_URI: "${GATEWAY_AUTH_SESSION_CHECK_URI:-http://auth-service:8080/internal/auth/sessions/check}"
+    ports:
+      - "8080:8080"
+    networks: [app]
+networks:
+  app:
+    name: ${DOCKER_NETWORK:-louiekury-network}
+    external: true

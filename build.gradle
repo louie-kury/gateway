@@ -33,18 +33,16 @@ dependencies {
 
 	// Swagger UI (Gateway에서 각 서비스 OpenAPI 문서 통합)
 	implementation 'org.springdoc:springdoc-openapi-starter-webflux-ui:3.2.0'
-
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
-	testImplementation 'io.projectreactor:reactor-test'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+	useJUnitPlatform()
 }
 
 dependencyManagement {
 	imports {
 		mavenBom "org.springframework.cloud:spring-cloud-dependencies:${springCloudVersion}"
 	}
-}
-
-tasks.named('test') {
-	useJUnitPlatform()
 }

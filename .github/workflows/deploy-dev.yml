@@ -5,29 +5,39 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: compose-deploy-dev
+  group: deploy-dev-gateway
   cancel-in-progress: false
 jobs:
   deploy:
-    if: (github.ref_name == 'dev' || github.ref_name == 'develop')
+    if: github.ref_name == 'dev' || github.ref_name == 'develop'
     runs-on: [self-hosted, Windows]
+    environment: dev
     steps:
+      - uses: actions/checkout@v4
       - uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
-      - name: Compose 서비스 갱신
+      - name: 서비스 배포
         shell: powershell
         env:
-          COMPOSE_DIR: ${{ vars.DEV_COMPOSE_DIR }}
-          COMPOSE_SERVICE: ${{ vars.COMPOSE_SERVICE || 'gateway' }}
-          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/gateway', secrets.DOCKER_USERNAME) }}:latest
+          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/gateway', secrets.DOCKER_USERNAME) }}:${{ vars.IMAGE_TAG || 'latest' }}
+          COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME || 'deploy-service' }}
+          DOCKER_NETWORK: ${{ vars.DOCKER_NETWORK || 'louiekury-network' }}
+          SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE }}
+          GATEWAY_BFF_LOGIN_MODE: ${{ vars.GATEWAY_BFF_LOGIN_MODE }}
+          DATA_SERVER_HOST: ${{ secrets.DATA_SERVER_HOST }}
+          REDIS_PORT: ${{ vars.REDIS_PORT }}
+          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          AUTH_GATEWAY_SHARED_SECRET: ${{ secrets.AUTH_GATEWAY_SHARED_SECRET }}
+          INTERNAL_JWT_SECRET: ${{ secrets.INTERNAL_JWT_SECRET }}
+          AUTH_LOGIN_JWT_ISSUER: ${{ vars.AUTH_LOGIN_JWT_ISSUER }}
+          AUTH_LOGIN_JWT_AUDIENCE: ${{ vars.AUTH_LOGIN_JWT_AUDIENCE }}
+          GATEWAY_AUTH_JWKS_URI: ${{ vars.GATEWAY_AUTH_JWKS_URI }}
+          AUTH_SESSION_INTERNAL_KEY: ${{ secrets.AUTH_SESSION_INTERNAL_KEY }}
+          GATEWAY_AUTH_SESSION_CHECK_URI: ${{ vars.GATEWAY_AUTH_SESSION_CHECK_URI }}
         run: |
-          Set-Location -LiteralPath $env:COMPOSE_DIR -ErrorAction Stop
-          $override = @"
-          services:
-            ${env:COMPOSE_SERVICE}:
-              image: $env:DEPLOY_IMAGE
-          "@
-          $override | docker compose -f docker-compose.yml -f - up -d --no-deps --pull always --wait $env:COMPOSE_SERVICE
-          exit $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          docker compose -f deploy/service.yml up -d --no-deps --pull always --wait gateway
+          if ($LASTEXITCODE -ne 0) { throw '배포에 실패했습니다.' }

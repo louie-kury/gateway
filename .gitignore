@@ -38,4 +38,9 @@ out/
 
 ### Local credentials (dev-only) ###
 application-local.yaml
+/.env.local
 /.env
+
+deploy/runtime.env
+
+.env
