@@ -13,8 +13,9 @@
 | 항목 | 확인한 상태 |
 | --- | --- |
 | 라우팅·Swagger | 아래 7개 업무 라우트와 서비스 문서 집계 구현 |
-| Access JWT | `JwksAccessTokenVerifier`가 고정 JWKS의 RSA 공개키로 RS256·kid·서명·issuer·audience·sub·iat·exp를 검증. 기존 HMAC 토큰은 거부 |
+| Access JWT | `JwksAccessTokenVerifier`가 고정 JWKS의 RSA 공개키로 RS256·kid·서명·issuer·audience·sub·sid·iat·exp를 검증. 기존 HMAC 토큰은 거부 |
 | 폐기 | jti 없는 Auth 토큰은 폐기 조회를 건너뜀. 기존 jti 조회 포트·Redis 어댑터는 보존 |
+| 세션 확인 | 보호 요청마다 `AuthSessionCheckClient`가 Auth `POST /internal/auth/sessions/check`로 sub·sid 세션을 확인. 비활성 401, 확인 불가 503. 상세는 아래 세션 상태 확인 절 |
 | 신원 전달 | `AccessIdentityGatewayFilter`가 외부 신원 헤더를 제거하고 sub와 별도 내부 토큰을 설정. `Authorization`도 업무 서비스에 전달 |
 | 로그인 | 사용자 Access Token 예외 유지. local·dev는 직접 로그인, 기본·운영은 BFF 인증·IP 검사. 상세 정책은 아래 #27 절 참고 |
 | 오류 | 잘못된 토큰은 401, JWKS 확인 장애·조회 제한은 503. 후속 서비스 응답·오류는 기존 처리로 전달 |
@@ -80,7 +81,8 @@
 | issuer | https://auth.dev.example.invalid |
 | audience | `gateway-dev`, 현재 aud 배열로 발급 |
 | 사용자·시간 | sub는 `account.uuid` 문자열, iat·exp 포함, 수명 900초 |
-| 없는 클레임 | type·loginId·jti·sid |
+| 없는 클레임 | type·loginId·jti |
+| sid | Auth 세션 ID. Gateway 필수 클레임이며 세션 상태 확인에 사용 |
 | 내부 JWKS | http://auth-service:8080/.well-known/jwks.json |
 | 활성화 | `AUTH_LOGIN_JWT_ENABLED=true`일 때 로그인과 JWKS를 함께 등록 |
 
@@ -255,6 +257,11 @@ Auth #40의 실제 가입 호출, 배포 Nginx HTTPS와 직접 접근 제한은 
 | 서명·필수 클레임이 유효한 만료 토큰 | 401 ACCESS_TOKEN_EXPIRED | 로그인이 만료되었습니다. 다시 로그인해 주세요. |
 | 잘못된 서명·클레임·헤더 형식, 기존 HMAC 토큰 | 401 ACCESS_TOKEN_INVALID | 로그인 정보를 확인할 수 없습니다. 다시 로그인해 주세요. |
 | jti 폐기 조회에서 폐기 확인 | 401 ACCESS_TOKEN_REVOKED | 종료된 로그인입니다. 다시 로그인해 주세요. |
+| 세션 확인 active=false, 새 로그인으로 종료 | 401 SESSION_REPLACED | 다른 곳에서 새로 로그인해 현재 로그인이 종료되었습니다. |
+| 세션 확인 active=false, 로그아웃·회원탈퇴로 종료 | 401 SESSION_LOGGED_OUT | 로그아웃된 로그인입니다. 다시 로그인해 주세요. |
+| 세션 확인 active=false, Refresh Token 재사용 탐지 | 401 SESSION_COMPROMISED | 보안을 위해 로그인이 종료되었습니다. 다시 로그인해 주세요. |
+| 세션 확인 active=false, 세션 절대 만료 | 401 SESSION_EXPIRED | 로그인 유지 기간이 끝났습니다. 다시 로그인해 주세요. |
+| 세션 확인 active=false, 부재·불일치·알 수 없는 사유 | 401 SESSION_INVALID | 로그인 상태를 확인할 수 없습니다. 다시 로그인해 주세요. |
 | 새 JWKS 조회 성공 후에도 kid가 없음 | 401 | 신뢰할 수 없는 키의 토큰으로 판단한다. |
 | 조회 제한·조회 장애로 최신 키를 확인하지 못함 | 503 | 잘못된 토큰으로 단정하지 않는다. BFF는 이 장애만으로 로그인 상태를 삭제하지 않는다. |
 | JWKS 장애지만 유효한 캐시에 키가 있음 | 캐시로 검증 계속 | 서명·클레임이 유효하면 요청을 처리한다. |
@@ -272,7 +279,7 @@ issuer·audience·sub·iat·exp·nbf 조건을 확인하며, 변조나 클레임
 | 내부 서비스 자격 검증 실패 | 403 SERVICE_ACCESS_DENIED | 서비스 간 인증에 실패했습니다. 연동 설정을 확인해 주세요. |
 | 내부 API 경로·메서드 거부 | 403 INTERNAL_API_ACCESS_DENIED | 이 경로 또는 요청 방식으로는 내부 API에 접근할 수 없습니다. |
 | BFF·내부 서비스 인증 설정 미준비 | 503 SERVICE_AUTH_UNAVAILABLE | 서비스 인증 설정이 준비되지 않아 요청을 처리할 수 없습니다. |
-| JWKS 인증 확인 장애·재조회 제한, Redis 폐기 조회 연결·시간 초과 | 503 AUTH_SERVICE_UNAVAILABLE | 로그인 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. |
+| JWKS 인증 확인 장애·재조회 제한, Redis 폐기 조회 연결·시간 초과, 세션 확인 장애(비밀값 미설정·Auth 비정상 응답·연결 실패·시간 초과·해석 불가) | 503 AUTH_SERVICE_UNAVAILABLE | 로그인 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. |
 | 내부 토큰 발급 대상 라우트 확인 불가 | 503 SERVICE_ROUTING_UNAVAILABLE | 요청을 처리할 서비스 정보를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. |
 
 서버 간 접근 거부 응답에는 실제 키·토큰·허용 IP 목록을 노출하지 않는다.
@@ -296,7 +303,22 @@ BFF 인증과 IP 검증은 서버 간 처리로 사용자에게 추가 입력을
 | 503 API_DOCS_UNAVAILABLE | API 문서 서비스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요. |
 | 504 API_DOCS_TIMEOUT | API 문서 조회 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요. |
 
-현재 Access Token 수명은 15분이며 갱신은 미구현이다. 지속 이용에는 재로그인이 필요하다. 로그인 유지 기능은 후속 갱신·BFF 작업에서 제공하고, 이를 대신해 토큰 수명을 늘리지는 않는다. sid·세션 상태 확인과 로그아웃·새 로그인 시 즉시 차단도 후속 계약이다.
+현재 Access Token 수명은 15분이며 갱신은 미구현이다. 지속 이용에는 재로그인이 필요하다. 로그인 유지 기능은 후속 갱신·BFF 작업에서 제공하고, 이를 대신해 토큰 수명을 늘리지는 않는다. 로그아웃·회원탈퇴·새 로그인으로 종료된 세션은 아래 세션 상태 확인으로 즉시 차단한다.
+
+### 세션 상태 확인
+
+계약 원문은 KJH-auth-service `docs/api.md`의 "세션 상태 확인 API"다. Gateway 구현은 다음과 같다([어댑터](../src/main/java/com/example/gateway/adapter/out/http/AuthSessionCheckClient.java)).
+
+| 항목 | 구현 |
+| --- | --- |
+| 호출 시점 | JWT 검증과 jti 폐기 조회 통과 뒤, 내부 토큰 발급 전. 공개 경로·Swagger·health는 호출하지 않음 |
+| 요청 | `POST` `gateway.auth.session-check-uri`(기본 `http://auth-service:8080/internal/auth/sessions/check`), JSON `accountId`=sub·`sessionId`=sid |
+| 호출 인증 | `X-Auth-Internal-Key`에 `AUTH_SESSION_INTERNAL_KEY`. BFF–Gateway 비밀값과 분리 |
+| 시간 제한 | 연결 200ms, 전체 500ms. 자동 재시도 없음, 연결 재사용 |
+| 캐시 | 사용하지 않음. 매 보호 요청에서 확인 |
+| 응답 처리 | 200 active=true 통과, 200 active=false 401(reason을 code로 사용), 그 밖의 결과 503 |
+
+평문 HTTP 주소는 local·dev·docker 프로필에서만 허용한다. 그 밖의 프로필(prod 포함, 프로필 미지정 포함)에서 HTTPS가 아니면 Gateway가 기동하지 않는다. Auth의 HTTPS 제공과 Gateway 전용 네트워크 제한은 후속 배포 작업에서 적용하며, 적용 전에는 운영 배포가 실패한다.
 
 ### BFF 인증과 배포 전 확인
 

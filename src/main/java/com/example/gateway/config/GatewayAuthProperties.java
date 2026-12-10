@@ -12,6 +12,8 @@ public class GatewayAuthProperties {
     private String issuer;
     private String audience;
     private URI jwksUri;
+    private URI sessionCheckUri;
+    private String sessionCheckKey;
     private String internalTokenSecret;
     private Duration internalTokenTtl = Duration.ofSeconds(60);
     private String revocation = "redis";
@@ -38,6 +40,22 @@ public class GatewayAuthProperties {
 
     public void setJwksUri(URI jwksUri) {
         this.jwksUri = jwksUri;
+    }
+
+    public URI getSessionCheckUri() {
+        return sessionCheckUri;
+    }
+
+    public void setSessionCheckUri(URI sessionCheckUri) {
+        this.sessionCheckUri = sessionCheckUri;
+    }
+
+    public String getSessionCheckKey() {
+        return sessionCheckKey;
+    }
+
+    public void setSessionCheckKey(String sessionCheckKey) {
+        this.sessionCheckKey = sessionCheckKey;
     }
 
     public String getInternalTokenSecret() {

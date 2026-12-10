@@ -122,6 +122,9 @@ gateway:
     issuer: ${AUTH_LOGIN_JWT_ISSUER:https://auth.dev.pawintok.com}
     audience: ${AUTH_LOGIN_JWT_AUDIENCE:pawintok-gateway-dev}
     jwks-uri: ${GATEWAY_AUTH_JWKS_URI:http://auth-service:8080/.well-known/jwks.json}
+    session-check-uri: ${GATEWAY_AUTH_SESSION_CHECK_URI:http://auth-service:8080/internal/auth/sessions/check}
+    # Auth의 AUTH_SESSION_INTERNAL_KEY와 같은 Gateway–Auth 전용 비밀값. 비어 있으면 보호 요청은 503이다.
+    session-check-key: ${AUTH_SESSION_INTERNAL_KEY:}
     internal-token-secret: ${INTERNAL_JWT_SECRET:${GATEWAY_INTERNAL_TOKEN_SECRET:}}
     internal-token-ttl: 60s
 

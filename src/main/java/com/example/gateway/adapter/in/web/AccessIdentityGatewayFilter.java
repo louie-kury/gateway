@@ -216,6 +216,11 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
             case EXPIRED -> GatewayError.ACCESS_TOKEN_EXPIRED;
             case REVOKED -> GatewayError.ACCESS_TOKEN_REVOKED;
             case INVALID -> GatewayError.ACCESS_TOKEN_INVALID;
+            case SESSION_REPLACED -> GatewayError.SESSION_REPLACED;
+            case SESSION_LOGGED_OUT -> GatewayError.SESSION_LOGGED_OUT;
+            case SESSION_COMPROMISED -> GatewayError.SESSION_COMPROMISED;
+            case SESSION_EXPIRED -> GatewayError.SESSION_EXPIRED;
+            case SESSION_INVALID -> GatewayError.SESSION_INVALID;
         };
     }
 }

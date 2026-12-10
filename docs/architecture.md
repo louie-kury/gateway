@@ -28,6 +28,8 @@ com.example.gateway
 │   │   ├── BffLoginGatewayFilter
 │   │   └── AccessIdentityGatewayFilter
 │   └── out
+│       ├── http
+│       │   └── AuthSessionCheckClient
 │       ├── jwt
 │       │   ├── JwksAccessTokenVerifier
 │       │   ├── JwksPublicKeyProvider
@@ -41,7 +43,8 @@ com.example.gateway
     │   └── out
     │       ├── VerifyAccessTokenPort
     │       ├── IssueInternalTokenPort
-    │       └── RevokedAccessTokenLookup
+    │       ├── RevokedAccessTokenLookup
+    │       └── CheckSessionPort
     └── domain
         ├── model
         │   ├── AccessIdentity
