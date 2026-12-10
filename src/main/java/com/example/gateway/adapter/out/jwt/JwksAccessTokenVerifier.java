@@ -75,22 +75,24 @@ public class JwksAccessTokenVerifier implements VerifyAccessTokenPort {
 
     private AccessIdentity validateClaims(String token, Claims claims) {
         var payload = JSON.readTree(Decoders.BASE64URL.decode(token.split("\\.")[1]));
-        if (!payload.path("sub").isString() || !payload.path("iat").isNumber()
+        if (!payload.path("sub").isString() || !payload.path("sid").isString() || !payload.path("iat").isNumber()
                 || !payload.path("exp").isNumber()
                 || !issuer.equals(claims.getIssuer()) || claims.getAudience() == null
                 || !claims.getAudience().contains(audience)) {
             throw new InvalidAccessTokenException();
         }
         String accountId = claims.getSubject();
+        String sessionId = claims.get("sid", String.class);
         Date issuedAt = claims.getIssuedAt();
         Date expiresAt = claims.getExpiration();
         Date notBefore = claims.getNotBefore();
         if (accountId == null || accountId.isBlank() || accountId.chars().anyMatch(Character::isISOControl)
+                || sessionId == null || sessionId.isBlank() || sessionId.chars().anyMatch(Character::isISOControl)
                 || issuedAt == null || expiresAt == null || !issuedAt.before(expiresAt)
                 || issuedAt.toInstant().isAfter(clock.instant().plusSeconds(30))
                 || (notBefore != null && notBefore.toInstant().isAfter(clock.instant().plusSeconds(30)))) {
             throw new InvalidAccessTokenException();
         }
-        return new AccessIdentity(accountId, claims.getId());
+        return new AccessIdentity(accountId, claims.getId(), sessionId);
     }
 }
