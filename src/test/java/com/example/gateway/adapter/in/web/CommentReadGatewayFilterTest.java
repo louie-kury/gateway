@@ -38,7 +38,7 @@ class CommentReadGatewayFilterTest {
 
     @Test
     void forwardsAnonymousReadsWithoutIdentityHeaders() {
-        for (String path : new String[]{COMMENTS, REPLIES}) {
+        for (String path : new String[]{COMMENTS, REPLIES, "/board-service/api/posts", "/board-service/api/posts/example"}) {
             forwardedHeaders.set(null);
             MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                     .header("X-Account-Id", "client").header("X-Internal-Token", "client"));
@@ -52,7 +52,7 @@ class CommentReadGatewayFilterTest {
 
     @Test
     void forwardsVerifiedIdentityWhenTokenIsSupplied() {
-        MockServerWebExchange exchange = withToken();
+        MockServerWebExchange exchange = withToken(REPLIES, "comment-service");
         when(authenticateRequestUseCase.authenticate("test-token", "comment-service"))
                 .thenReturn(Mono.just(new ForwardedIdentity("verified-account", "signed-for-comments")));
         accessIdentityGatewayFilter.filter(exchange, gatewayFilterChain).block();
@@ -61,8 +61,20 @@ class CommentReadGatewayFilterTest {
     }
 
     @Test
+    void forwardsVerifiedIdentityForPostListsAndDetails() {
+        when(authenticateRequestUseCase.authenticate("test-token", "board-service"))
+                .thenReturn(Mono.just(new ForwardedIdentity("verified-account", "signed-for-board")));
+        for (String path : new String[]{"/board-service/api/posts", "/board-service/api/posts/example"}) {
+            forwardedHeaders.set(null);
+            accessIdentityGatewayFilter.filter(withToken(path, "board-service"), gatewayFilterChain).block();
+            assertThat(forwardedHeaders.get().getFirst("X-Account-Id")).isEqualTo("verified-account");
+            assertThat(forwardedHeaders.get().getFirst("X-Internal-Token")).isEqualTo("signed-for-board");
+        }
+    }
+
+    @Test
     void returnsUnauthorizedForInvalidTokenAndAnonymousWrite() {
-        MockServerWebExchange exchange = withToken();
+        MockServerWebExchange exchange = withToken(REPLIES, "comment-service");
         when(authenticateRequestUseCase.authenticate("test-token", "comment-service"))
                 .thenReturn(Mono.error(new InvalidAccessTokenException(InvalidAccessTokenException.Reason.INVALID)));
         accessIdentityGatewayFilter.filter(exchange, gatewayFilterChain).block();
@@ -78,11 +90,11 @@ class CommentReadGatewayFilterTest {
         assertThat(AccessIdentityGatewayFilter.requiresAccessToken(HttpMethod.GET, "/member-service/api/me")).isTrue();
     }
 
-    private MockServerWebExchange withToken() {
+    private MockServerWebExchange withToken(String path, String service) {
         MockServerWebExchange exchange = MockServerWebExchange.from(
-                MockServerHttpRequest.get(REPLIES).header(HttpHeaders.AUTHORIZATION, "Bearer test-token"));
+                MockServerHttpRequest.get(path).header(HttpHeaders.AUTHORIZATION, "Bearer test-token"));
         Route route = mock(Route.class);
-        when(route.getUri()).thenReturn(URI.create("lb://comment-service"));
+        when(route.getUri()).thenReturn(URI.create("lb://" + service));
         exchange.getAttributes().put(GATEWAY_ROUTE_ATTR, route);
         return exchange;
     }
