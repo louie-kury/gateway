@@ -48,7 +48,7 @@ jobs:
           : "${AUTH_SESSION_INTERNAL_KEY:?prod Secret AUTH_SESSION_INTERNAL_KEY가 필요합니다}"
           # Compose와 같은 기본 주소를 적용하고, 애플리케이션과 같은 조건으로 검사한다.
           if ! java .github/scripts/SessionCheckUriProbe.java "${GATEWAY_AUTH_SESSION_CHECK_URI:-http://auth-service:8080/internal/auth/sessions/check}"; then
-            echo "::error::prod 변수 GATEWAY_AUTH_SESSION_CHECK_URI는 https:// 주소이거나 내부 서비스 이름(예: auth-service)의 http:// 주소여야 합니다(#53)."
+            echo "::error::prod 변수 GATEWAY_AUTH_SESSION_CHECK_URI는 https:// 주소이거나 http://auth-service:8080 주소여야 합니다(#53)."
             exit 1
           fi
           install -d -m 700 ~/.ssh

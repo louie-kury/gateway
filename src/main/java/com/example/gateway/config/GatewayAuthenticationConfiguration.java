@@ -18,6 +18,8 @@ import java.time.Duration;
 import javax.crypto.SecretKey;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
 import io.netty.channel.ChannelOption;
@@ -37,9 +39,6 @@ public class GatewayAuthenticationConfiguration {
                 || properties.getAudience() == null || properties.getAudience().isBlank()
                 || !isHttpUri(properties.getJwksUri()) || !isHttpUri(properties.getSessionCheckUri())) {
             throw new IllegalStateException("gateway.auth issuer·audience·HTTP(S) JWKS·세션 확인 주소가 필요합니다.");
-        }
-        if (!isInternalOrHttps(properties.getSessionCheckUri())) {
-            throw new IllegalStateException("HTTP 세션 확인 주소는 내부 서비스 이름(예: auth-service)만 허용합니다(#53).");
         }
         Duration ttl = properties.getInternalTokenTtl() == null
                 ? Duration.ofSeconds(60) : properties.getInternalTokenTtl();
@@ -66,8 +65,13 @@ public class GatewayAuthenticationConfiguration {
     }
 
     @Bean
-    CheckSessionPort sessionChecker() {
-        // 같은 호스트 내부 Docker 네트워크 + 전용 비밀값으로 보호한다. 주소 조건은 생성자의 isInternalOrHttps(#53).
+    CheckSessionPort sessionChecker(Environment environment) {
+        // 운영은 같은 호스트 내부 Docker 네트워크 + 전용 비밀값으로 보호한다(#53). 개발 프로필(local·dev·docker)은 HTTP 주소를 제한하지 않는다.
+        boolean development = environment.acceptsProfiles(Profiles.of("local", "dev", "docker"))
+                && !environment.acceptsProfiles(Profiles.of("prod", "production"));
+        if (!development && !isProductionSessionCheckUri(properties.getSessionCheckUri())) {
+            throw new IllegalStateException("운영 gateway.auth.session-check-uri 는 HTTPS 또는 http://auth-service:8080 이어야 합니다(#53).");
+        }
         // Auth 계약: 연결 200ms, 전체 500ms(어댑터), 자동 재시도 없음, 연결 재사용(기본 풀).
         var http = HttpClient.create().option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 200)
                 .followRedirect(false).disableRetry(true);
@@ -86,10 +90,10 @@ public class GatewayAuthenticationConfiguration {
                 && ("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()));
     }
 
-    // 세션 확인 키는 평문 HTTP로 호스트 밖에 나가면 안 된다. HTTP는 점 없는 Docker 서비스 이름만 허용하고 IP·FQDN은 거부한다.
-    // .github/scripts/SessionCheckUriProbe.java가 같은 조건을 쓴다.
-    private static boolean isInternalOrHttps(URI uri) {
-        return "https".equals(uri.getScheme()) || uri.getHost().matches("(?i)[a-z][a-z0-9-]*");
+    // 운영 평문 HTTP는 Compose의 Auth 서비스(auth-service:8080)만 허용한다. 세션 확인 키가 다른 호스트로 나가거나
+    // localhost(Gateway 자신)로 잘못 설정되는 것을 막는다. .github/scripts/SessionCheckUriProbe.java가 같은 조건을 쓴다.
+    private static boolean isProductionSessionCheckUri(URI uri) {
+        return "https".equals(uri.getScheme()) || "auth-service".equals(uri.getHost()) && uri.getPort() == 8080;
     }
 
     private static SecretKey hmac(String secret, String name) {
