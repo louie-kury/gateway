@@ -318,7 +318,7 @@ BFF 인증과 IP 검증은 서버 간 처리로 사용자에게 추가 입력을
 | 캐시 | 사용하지 않음. 매 보호 요청에서 확인 |
 | 응답 처리 | 200 active=true 통과, 200 active=false 401(reason을 code로 사용), 그 밖의 결과 503 |
 
-평문 HTTP 주소는 local·dev·docker 프로필에서만 허용한다. 그 밖의 프로필(prod 포함, 프로필 미지정 포함)에서 HTTPS가 아니면 Gateway가 기동하지 않는다. Auth의 HTTPS 제공과 Gateway 전용 네트워크 제한은 후속 배포 작업에서 적용하며, 적용 전에는 운영 배포가 실패한다.
+Gateway와 Auth는 같은 호스트의 내부 Docker 네트워크로 통신하므로 운영에서는 Compose의 Auth 서비스 주소 `http://auth-service:8080`만 HTTP로 허용하고, 그 밖의 주소는 HTTPS여야 한다. 다른 HTTP 주소(`localhost` 포함)는 Gateway가 기동하지 않는다. local·dev·docker 프로필은 내 PC 실행을 위해 HTTP 주소를 제한하지 않는다. 운영 워크플로도 컨테이너 교체 전에 같은 조건으로 검사한다. 같은 호스트 여부와 Auth 포트 비공개는 Compose 배포 설정으로 보장하며 애플리케이션은 확인하지 않는다. Auth는 포트를 외부에 공개하지 않고, 같은 네트워크의 다른 호출자는 전용 비밀값으로 거부한다. Auth를 다른 호스트로 분리하면 이 구간에 TLS를 적용해야 한다(#53).
 
 ### BFF 인증과 배포 전 확인
 

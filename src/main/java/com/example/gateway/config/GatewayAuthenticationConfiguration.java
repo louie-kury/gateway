@@ -66,11 +66,11 @@ public class GatewayAuthenticationConfiguration {
 
     @Bean
     CheckSessionPort sessionChecker(Environment environment) {
-        // Auth 계약은 TLS를 요구한다. 평문 HTTP는 local·dev·docker 개발 프로필에서만 허용한다.
+        // 운영은 같은 호스트 내부 Docker 네트워크 + 전용 비밀값으로 보호한다(#53). 개발 프로필(local·dev·docker)은 HTTP 주소를 제한하지 않는다.
         boolean development = environment.acceptsProfiles(Profiles.of("local", "dev", "docker"))
                 && !environment.acceptsProfiles(Profiles.of("prod", "production"));
-        if (!development && !"https".equals(properties.getSessionCheckUri().getScheme())) {
-            throw new IllegalStateException("운영 gateway.auth.session-check-uri 는 HTTPS여야 합니다.");
+        if (!development && !isProductionSessionCheckUri(properties.getSessionCheckUri())) {
+            throw new IllegalStateException("운영 gateway.auth.session-check-uri 는 HTTPS 또는 http://auth-service:8080 이어야 합니다(#53).");
         }
         // Auth 계약: 연결 200ms, 전체 500ms(어댑터), 자동 재시도 없음, 연결 재사용(기본 풀).
         var http = HttpClient.create().option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 200)
@@ -88,6 +88,12 @@ public class GatewayAuthenticationConfiguration {
     private static boolean isHttpUri(URI uri) {
         return uri != null && uri.getHost() != null && uri.getUserInfo() == null && uri.getFragment() == null
                 && ("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()));
+    }
+
+    // 운영 평문 HTTP는 Compose의 Auth 서비스(auth-service:8080)만 허용한다. 세션 확인 키가 다른 호스트로 나가거나
+    // localhost(Gateway 자신)로 잘못 설정되는 것을 막는다. .github/scripts/SessionCheckUriProbe.java가 같은 조건을 쓴다.
+    private static boolean isProductionSessionCheckUri(URI uri) {
+        return "https".equals(uri.getScheme()) || "auth-service".equals(uri.getHost()) && uri.getPort() == 8080;
     }
 
     private static SecretKey hmac(String secret, String name) {
