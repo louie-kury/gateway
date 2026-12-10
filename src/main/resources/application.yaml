@@ -75,10 +75,10 @@ spring:
               predicates:
                 - Path=/matching-service/api/**
 
-#            - id: clinic-service
-#              uri: lb://clinic-service
-#              predicates:
-#                - Path=/clinic-service/api/**
+            - id: clinic-service
+              uri: lb://clinic-service
+              predicates:
+                - Path=/clinic-service/api/**
 
 eureka:
   client:
