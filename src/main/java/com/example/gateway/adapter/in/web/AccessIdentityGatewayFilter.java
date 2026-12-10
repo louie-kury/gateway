@@ -156,7 +156,8 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     }
 
     private static boolean acceptsOptionalAccessToken(HttpMethod method, String path) {
-        return HttpMethod.GET.equals(method) && path.startsWith("/comment-service/api/");
+        return HttpMethod.GET.equals(method)
+                && (path.startsWith("/comment-service/api/") || PUBLIC_POST_PATH.matcher(path).matches());
     }
 
     public static boolean requiresAccessToken(HttpMethod method, String path) {
@@ -165,8 +166,7 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         }
         if (HttpMethod.GET.equals(method)
                 && ("/board-service/api/boards".equals(path)
-                        || "/board-service/api/categories".equals(path)
-                        || PUBLIC_POST_PATH.matcher(path).matches())) {
+                        || "/board-service/api/categories".equals(path))) {
             return false;
         }
         if (HttpMethod.POST.equals(method)
