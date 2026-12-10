@@ -8,6 +8,7 @@ import com.example.gateway.application.domain.model.InvalidServiceCredentialExce
 import com.example.gateway.application.domain.model.ServiceAuthenticationUnavailableException;
 import com.example.gateway.application.port.in.AuthenticateAuthServiceUseCase;
 import com.example.gateway.application.port.in.AuthenticateRequestUseCase;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -71,10 +72,12 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         if (isMemberInternalRequest(request)) {
             return authenticateServiceRequest(exchange, chain);
         }
-        if (!requiresAccessToken(request)) {
+        HttpMethod method = request.getMethod();
+        String path = request.getURI().getRawPath();
+        List<String> authorization = request.getHeaders().get(HttpHeaders.AUTHORIZATION);
+        if (!requiresAccessToken(method, path) && (authorization == null || !acceptsOptionalAccessToken(method, path))) {
             return chain.filter(withoutClientIdentity(exchange, null, null));
         }
-        var authorization = request.getHeaders().get(HttpHeaders.AUTHORIZATION);
         if (authorization == null) {
             return GatewayError.LOGIN_REQUIRED.writeTo(exchange);
         }
@@ -152,12 +155,12 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         return MEMBER_INTERNAL_PATH.equals(path) || path.startsWith(MEMBER_INTERNAL_PATH + "/");
     }
 
-    static boolean requiresAccessToken(ServerHttpRequest request) {
-        return requiresAccessToken(request.getMethod(), request.getURI().getRawPath());
+    private static boolean acceptsOptionalAccessToken(HttpMethod method, String path) {
+        return HttpMethod.GET.equals(method) && path.startsWith("/comment-service/api/");
     }
 
     public static boolean requiresAccessToken(HttpMethod method, String path) {
-        if (isPublicInfrastructure(path)) {
+        if (isPublicInfrastructure(path) || acceptsOptionalAccessToken(method, path)) {
             return false;
         }
         if (HttpMethod.GET.equals(method)

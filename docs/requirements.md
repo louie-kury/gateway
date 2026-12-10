@@ -57,6 +57,9 @@
 | GET | `/board-service/api/categories` |
 | GET | `/board-service/api/posts` |
 | GET | `/board-service/api/posts/{postId}` |
+| GET | `/comment-service/api/**` (선택 인증) |
+
+댓글 서비스 GET 요청은 비회원도 이용할 수 있다. Swagger에는 인증이 필수가 아닌 조회로 표시한다. Bearer 토큰을 보내면 보호 요청과 동일하게 검증한 뒤 사용자 신원을 전달한다. 유효하지 않은 토큰에는 인증 오류를 반환한다.
 
 공개 업무 요청도 외부 `X-Account-Id`·`X-Internal-Token`을 제거한다. 로그인은 사용자 Access Token의 예외다. BFF 모드의 인증·IP 요구사항과 local·dev 직접 로그인 예외는 [환경별 로그인 정책](#개발-환경-직접-로그인-27)을 따른다. Swagger UI·서비스 문서·health 조회도 공개한다.
 
@@ -104,7 +107,7 @@ Auth 기준 문서는 [API](https://github.com/louie-kury/KJH-auth-service/blob/
 | --- | --- |
 | 사용자 ID | 검증한 Auth JWT의 sub 문자열을 `X-Account-Id` 하나로 전달한다. 현재 Auth 발급값은 account.uuid다. |
 | 내부 토큰 | `X-Internal-Token` 하나에 서명한 compact JWT를 전달한다. Bearer 접두사를 붙이지 않는다. |
-| 외부 입력 | 외부 `X-Account-Id`·`X-Internal-Token`은 중복을 포함해 제거한 뒤 Gateway 값으로 재설정한다. 공개 요청에서는 두 헤더를 제거하며 내부 토큰을 발급하지 않는다. |
+| 외부 입력 | 외부 `X-Account-Id`·`X-Internal-Token`은 중복을 포함해 제거한다. 인증된 요청과 토큰을 검증한 선택 인증 요청에만 Gateway 신원 헤더를 설정한다. |
 | 키 설정 | Gateway의 `gateway.auth.internal-token-secret`, 배포 환경변수 `INTERNAL_JWT_SECRET`을 사용한다. 수신 서비스도 동일한 키 바이트로 검증한다. 실제 비밀값은 승인된 서버 설정으로 주입하고 문서·이슈·로그에 기록하지 않는다. |
 | 키 해석 | 설정 문자열을 그대로 UTF-8 바이트로 변환한다. Base64 디코딩이나 trim을 하지 않는다. Base64처럼 보이는 문자열도 문자열 자체의 UTF-8 바이트를 사용한다. |
 | 키 길이 | UTF-8 변환 후 최소 32바이트다. 글자 수가 아닌 바이트 수이며 길이만으로 난수 품질을 보장하지 않는다. 안전하게 생성한 전용 비밀값을 사용한다. |
