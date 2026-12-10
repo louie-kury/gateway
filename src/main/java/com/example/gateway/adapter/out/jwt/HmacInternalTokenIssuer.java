@@ -43,7 +43,8 @@ public class HmacInternalTokenIssuer implements IssueInternalTokenPort, IssueAut
 
     @Override
     public String issueAuthServiceToken(String scope) {
-        if (!"profiles:create".equals(scope) && !"nicknames:read".equals(scope)) {
+        if (!"profiles:create".equals(scope) && !"profiles:withdraw".equals(scope)
+                && !"nicknames:read".equals(scope)) {
             throw new IllegalArgumentException("Auth 서비스의 허용된 권한이 필요합니다.");
         }
         Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);

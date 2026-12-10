@@ -35,7 +35,7 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
     public static final String AUTH_SERVICE_KEY_HEADER = "X-Auth-Service-Key";
     private static final String MEMBER_INTERNAL_PATH = "/member-service/api/internal";
-    private static final Pattern CREATE_PROFILE_PATH = Pattern.compile(
+    private static final Pattern PROFILE_PATH = Pattern.compile(
             MEMBER_INTERNAL_PATH + "/profiles/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
                     + "-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     private static final String NICKNAME_PATH = MEMBER_INTERNAL_PATH + "/nicknames/availability";
@@ -107,8 +107,10 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         ServerHttpRequest request = exchange.getRequest();
         String path = request.getURI().getRawPath();
         String scope;
-        if (HttpMethod.POST.equals(request.getMethod()) && CREATE_PROFILE_PATH.matcher(path).matches()) {
+        if (HttpMethod.POST.equals(request.getMethod()) && PROFILE_PATH.matcher(path).matches()) {
             scope = "profiles:create";
+        } else if (HttpMethod.DELETE.equals(request.getMethod()) && PROFILE_PATH.matcher(path).matches()) {
+            scope = "profiles:withdraw";
         } else if (HttpMethod.GET.equals(request.getMethod()) && NICKNAME_PATH.equals(path)) {
             scope = "nicknames:read";
         } else {
