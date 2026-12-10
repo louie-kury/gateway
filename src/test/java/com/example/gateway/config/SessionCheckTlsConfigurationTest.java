@@ -1,9 +1,11 @@
 package com.example.gateway.config;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.URI;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -44,6 +46,47 @@ class SessionCheckTlsConfigurationTest {
                     .sessionChecker(profiles(profile)))
                     .doesNotThrowAnyException();
         }
+    }
+
+    // 운영 배포 전 검사(.github/scripts/SessionCheckUriProbe.java)가 애플리케이션 prod 검사와 같은 결과를 내는지 확인한다.
+    @Test
+    void 운영_배포_전_검사는_애플리케이션과_같은_주소만_허용한다() throws Exception {
+        String[] candidates = {
+                "https://auth-service:8443/internal/auth/sessions/check",
+                "https://auth.example.test/internal/auth/sessions/check",
+                "https:///internal/auth/sessions/check",
+                "https://",
+                "https://user:pass@auth-service/internal/auth/sessions/check",
+                "https://auth-service/internal/auth/sessions/check#fragment",
+                "https://auth_service/internal/auth/sessions/check",
+                "https://auth service/check",
+                "http://auth-service:8080/internal/auth/sessions/check",
+                "HTTPS://auth-service/check",
+                "auth-service/check",
+                "",
+        };
+        for (String candidate : candidates) {
+            assertThat(probeAllows(candidate)).as(candidate).isEqualTo(applicationAllows(candidate));
+        }
+        assertThat(probeAllows("https://auth-service:8443/internal/auth/sessions/check")).isTrue();
+        assertThat(probeAllows("https:///internal/auth/sessions/check")).isFalse();
+    }
+
+    private static boolean applicationAllows(String sessionCheckUri) {
+        try {
+            configuration(sessionCheckUri).sessionChecker(profiles("prod"));
+            return true;
+        } catch (RuntimeException exception) {
+            return false;
+        }
+    }
+
+    private static boolean probeAllows(String sessionCheckUri) throws Exception {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        Process process = new ProcessBuilder(java, ".github/scripts/SessionCheckUriProbe.java", sessionCheckUri)
+                .redirectErrorStream(true).start();
+        process.getInputStream().readAllBytes();
+        return process.waitFor() == 0;
     }
 
     private static GatewayAuthenticationConfiguration configuration(String sessionCheckUri) {
