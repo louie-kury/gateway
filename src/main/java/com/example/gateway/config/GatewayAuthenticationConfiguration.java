@@ -18,6 +18,8 @@ import java.time.Duration;
 import javax.crypto.SecretKey;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
 import io.netty.channel.ChannelOption;
@@ -63,7 +65,13 @@ public class GatewayAuthenticationConfiguration {
     }
 
     @Bean
-    CheckSessionPort sessionChecker() {
+    CheckSessionPort sessionChecker(Environment environment) {
+        // Auth 계약은 TLS를 요구한다. 평문 HTTP는 local·dev·docker 개발 프로필에서만 허용한다.
+        boolean development = environment.acceptsProfiles(Profiles.of("local", "dev", "docker"))
+                && !environment.acceptsProfiles(Profiles.of("prod", "production"));
+        if (!development && !"https".equals(properties.getSessionCheckUri().getScheme())) {
+            throw new IllegalStateException("운영 gateway.auth.session-check-uri 는 HTTPS여야 합니다.");
+        }
         // Auth 계약: 연결 200ms, 전체 500ms(어댑터), 자동 재시도 없음, 연결 재사용(기본 풀).
         var http = HttpClient.create().option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 200)
                 .followRedirect(false).disableRetry(true);

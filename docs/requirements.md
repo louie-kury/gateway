@@ -318,7 +318,7 @@ BFF 인증과 IP 검증은 서버 간 처리로 사용자에게 추가 입력을
 | 캐시 | 사용하지 않음. 매 보호 요청에서 확인 |
 | 응답 처리 | 200 active=true 통과, 200 active=false 401(reason을 code로 사용), 그 밖의 결과 503 |
 
-내부 주소는 현재 HTTP다. Auth 계약의 TLS 전송은 운영 배포 작업에서 별도로 적용한다.
+평문 HTTP 주소는 local·dev·docker 프로필에서만 허용한다. 그 밖의 프로필(prod 포함, 프로필 미지정 포함)에서 HTTPS가 아니면 Gateway가 기동하지 않는다. Auth의 HTTPS 제공과 Gateway 전용 네트워크 제한은 후속 배포 작업에서 적용하며, 적용 전에는 운영 배포가 실패한다.
 
 ### BFF 인증과 배포 전 확인
 
