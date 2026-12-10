@@ -182,6 +182,7 @@ Auth #40의 가입 연동은 후속 작업이며, 사용자 프로필 GET·PATCH
 | 메서드·외부 경로 | 내부 JWT scope |
 | --- | --- |
 | `POST /member-service/api/internal/profiles/{accountId}` | `profiles:create` |
+| `DELETE /member-service/api/internal/profiles/{accountId}` | `profiles:withdraw` (#48) |
 | `GET /member-service/api/internal/nicknames/availability?nickname=Hello` | `nicknames:read` |
 
 - Auth는 각 요청의 `X-Auth-Service-Key`에 전용 비밀값 하나를 전달한다. Gateway 설정은
@@ -190,13 +191,15 @@ Auth #40의 가입 연동은 후속 작업이며, 사용자 프로필 GET·PATCH
   설정이 없거나 빈 문자열이면 기동을 유지하고 허용된 내부 요청만 503으로 거부한다.
   주입한 값의 형식이 잘못됐거나 다른 키를 재사용하면 기동을 거부한다.
 - 설정이 준비됐지만 요청 키가 누락·불일치·중복이면 403이다. 일반 사용자 Access JWT는 이 자격을 대신하지 못한다.
-- 생성 accountId는 표준 UUID 형식이어야 한다. 허용하지 않은 내부 경로·메서드·UUID 형식과
+- 생성·탈퇴 정리 accountId는 표준 UUID 형식이어야 한다. 허용하지 않은 내부 경로·메서드·UUID 형식과
   인코딩·matrix parameter·점 경로·중복/끝 슬래시 등 경로 변형은 403으로 거부한다.
 - 실제 선택된 라우트가 `lb://member-service`가 아니거나 확인할 수 없으면 503이다.
   서비스 자격으로 다른 서비스나 사용자 `/members/me`에 접근할 수 없다.
 - 서비스 키는 모든 업무 요청에서 제거한다. 서비스 요청의 외부 `X-Account-Id`, `X-Internal-Token`,
   `Authorization`을 제거하고 Gateway가 서명한 `X-Internal-Token` 하나만 설정한다.
   HTTP 메서드·쿼리·본문, 기존 `StripPrefix=1`과 Member의 응답 상태·본문은 유지한다.
+  탈퇴 정리는 본문 없는 요청이며 Member 응답(`204`·`400`·`401`·`403`·`503`)을 그대로 Auth에 전달한다.
+  Auth는 `204`만 정리 완료로 판단한다.
 
 서비스 JWT는 기존 내부 HMAC 서명 키의 UTF-8 바이트와 JJWT 알고리즘 선택을 그대로 사용한다.
 `iss=gateway`, `sub=auth-service`, `aud=["member-service"]`, 새 UUID인 `jti`, 현재 UTC 시각인 `iat`,
