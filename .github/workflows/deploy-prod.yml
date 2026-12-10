@@ -40,6 +40,12 @@ jobs:
         run: |
           set -euo pipefail
           : "${EC2_HOST:?}" "${KNOWN_HOSTS:?}"
+          # 기존 컨테이너를 교체하기 전에 세션 확인 설정을 검사한다. 새 Gateway는 HTTP 주소로 기동하지 않는다.
+          : "${AUTH_SESSION_INTERNAL_KEY:?prod Secret AUTH_SESSION_INTERNAL_KEY가 필요합니다}"
+          if [[ "${GATEWAY_AUTH_SESSION_CHECK_URI:-}" != https://?* ]]; then
+            echo "::error::prod 변수 GATEWAY_AUTH_SESSION_CHECK_URI는 https:// 주소여야 합니다(#53)."
+            exit 1
+          fi
           install -d -m 700 ~/.ssh
           umask 077
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
