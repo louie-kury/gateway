@@ -49,7 +49,11 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
             "/auth-service/api/auth/signup/nickname/check",
             "/auth-service/api/auth/signup/email/code",
             "/auth-service/api/auth/signup/email/verify",
-            "/auth-service/api/auth/signup/email/proof/revoke");
+            "/auth-service/api/auth/signup/email/proof/revoke",
+            "/auth-service/api/auth/find-login-id",
+            "/auth-service/api/auth/password-reset/code",
+            "/auth-service/api/auth/password-reset/verify",
+            "/auth-service/api/auth/password-reset/confirm");
     private static final Pattern PUBLIC_POST_PATH = Pattern.compile("/board-service/api/posts(?:/[a-zA-Z0-9_-]+)?");
     private static final Pattern MEDIA_FILE_PATH = Pattern.compile(
             "/media-service/api/media/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/file");

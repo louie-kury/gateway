@@ -54,6 +54,10 @@
 | POST | `/auth-service/api/auth/signup/email/code` |
 | POST | `/auth-service/api/auth/signup/email/verify` |
 | POST | `/auth-service/api/auth/signup/email/proof/revoke` |
+| POST | `/auth-service/api/auth/find-login-id` |
+| POST | `/auth-service/api/auth/password-reset/code` |
+| POST | `/auth-service/api/auth/password-reset/verify` |
+| POST | `/auth-service/api/auth/password-reset/confirm` |
 | GET | `/board-service/api/boards` |
 | GET | `/board-service/api/categories` |
 | GET | `/board-service/api/posts` |
