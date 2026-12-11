@@ -133,7 +133,8 @@ public class ServiceApiDocsProxyController {
                 }
                 ArrayNode security = definition.putArray("security");
                 HttpMethod method = HttpMethod.valueOf(operation.getKey().toUpperCase(Locale.ROOT));
-                String gatewayPath = "/" + serviceId + path.getKey().replaceAll("\\{[^/{}]+\\}", "example");
+                String gatewayPath = "/" + serviceId + path.getKey()
+                        .replaceAll("\\{[^/{}]+\\}", "00000000-0000-0000-0000-000000000000");
                 if (AccessIdentityGatewayFilter.requiresAccessToken(method, gatewayPath)) {
                     security.addObject().putArray(GatewayOpenApiRewriter.ACCESS_TOKEN_SCHEME);
                 }
