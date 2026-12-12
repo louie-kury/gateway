@@ -54,11 +54,19 @@
 | POST | `/auth-service/api/auth/signup/email/code` |
 | POST | `/auth-service/api/auth/signup/email/verify` |
 | POST | `/auth-service/api/auth/signup/email/proof/revoke` |
+| POST | `/auth-service/api/auth/find-login-id` |
+| POST | `/auth-service/api/auth/password-reset/code` |
+| POST | `/auth-service/api/auth/password-reset/verify` |
+| POST | `/auth-service/api/auth/password-reset/confirm` |
 | GET | `/board-service/api/boards` |
 | GET | `/board-service/api/categories` |
 | GET | `/board-service/api/posts` |
 | GET | `/board-service/api/posts/{postId}` |
 | GET | `/comment-service/api/**` (선택 인증) |
+| GET | `/media-service/api/media/attachments` (선택 인증) |
+| GET | `/media-service/api/media/{mediaId}/file` (UUID, 선택 인증) |
+
+미디어 서비스가 게시글과 첨부 파일의 공개 여부를 확인한다.
 
 댓글 서비스 GET 요청은 비회원도 이용할 수 있다. Swagger에는 인증이 필수가 아닌 조회로 표시한다. Bearer 토큰을 보내면 보호 요청과 동일하게 검증한 뒤 사용자 신원을 전달한다. 유효하지 않은 토큰에는 인증 오류를 반환한다.
 
