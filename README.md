@@ -52,6 +52,15 @@ GATEWAY_BFF_LOGIN_MODE=bff ./gradlew.bat bootRun --no-daemon
 운영의 BFF 설정이 누락되면 로그인은 기존처럼 503으로 차단된다.
 허용 피어·403/503·TLS 조건은 [BFF 운영 정책](docs/requirements.md#bff-인증과-배포-전-확인)을 따른다.
 
+## 외부 JWKS 조회
+
+비로그인 `GET /.well-known/jwks.json`은 Auth의 공개 JWKS를 전달한다.
+Vercel의 Next.js 서버에는 `AUTH_JWKS_URL=https://api.pawintalk.com/.well-known/jwks.json`을 설정한다.
+이 값은 Gateway 자체 검증용 `GATEWAY_AUTH_JWKS_URI`와 구분한다.
+Auth 로그인 JWT 기능과 서비스 발견이 활성화되어야 한다.
+오류·캐시 정책은 [서버별 라우팅](docs/requirements.md#서버별-라우팅)을 따른다.
+배포 서버에 변경을 적용한 뒤 Vercel 서버에서 공개키 조회와 실제 로그인을 별도로 확인해야 한다.
+
 ## Auth의 Member 내부 API 호출
 
 Auth 프로필 생성·닉네임 조회에는 `AUTH_GATEWAY_SHARED_SECRET`를 주입한다.

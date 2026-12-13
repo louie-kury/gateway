@@ -175,7 +175,8 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
             return false;
         }
         if (HttpMethod.GET.equals(method)
-                && ("/board-service/api/boards".equals(path)
+                && ("/.well-known/jwks.json".equals(path)
+                        || "/board-service/api/boards".equals(path)
                         || "/board-service/api/categories".equals(path))) {
             return false;
         }

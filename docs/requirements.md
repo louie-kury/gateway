@@ -29,6 +29,7 @@
 | 서비스 | 외부 경로 | 전달 대상 | 서비스 내부 경로 |
 | --- | --- | --- | --- |
 | Auth | `/auth-service/api/auth/**` | `lb://auth-service` | `/api/auth/**` |
+| Auth JWKS | `GET /.well-known/jwks.json` | `lb://auth-service` | `/.well-known/jwks.json` |
 | Member | `/member-service/api/**` | `lb://member-service` | `/api/**` |
 | Board | `/board-service/api/**` | `lb://board-service` | `/api/**` |
 | Pet | `/pet-service/api/**` | `lb://pet-service` | `/api/**` |
@@ -40,12 +41,21 @@
 - discovery locator는 비활성화한다. 주석 처리된 Moderation·Matching·Clinic은 활성 라우트가 아니다.
 - 라우트 존재와 익명 접근 허용은 별개다. 아래 예외 외 업무 요청은 인증한다.
 
+Auth JWKS 전용 라우트는 전역 `StripPrefix=1` 이후 `SetPath`로 원래 경로를 복원한다.
+정확한 GET 경로만 매칭하며 마지막 슬래시·하위 경로·다른 메서드는 라우팅하지 않는다.
+Auth 내부 API나 `/auth-service/.well-known/jwks.json`을 추가로 공개하지 않는다.
+Auth의 상태·본문·Content-Type·Cache-Control을 그대로 전달하며 Gateway 캐시나 성공 대체 응답은 만들지 않는다.
+Auth의 오류 상태·잘못된 JSON도 그대로 전달하므로 호출자는 성공 상태와 JWKS 구조를 모두 검증해야 한다.
+서비스 발견 실패·연결 장애는 기존 Gateway 오류 처리에 따른 5xx이며 정상 JWKS로 변환하지 않는다.
+Gateway 내부 JWT 검증용 키 캐시와 이 공개 프록시는 별개다.
+
 ### 공개 요청
 
 인증 예외는 메서드와 접두사 제거 전 외부 경로를 함께 비교한다. 새 Auth API나 다른 서비스의 같은 이름 경로를 자동으로 공개하지 않는다.
 
 | 메서드 | 경로 |
 | --- | --- |
+| GET | `/.well-known/jwks.json` |
 | POST | `/auth-service/api/auth/sign-up` |
 | POST | `/auth-service/api/auth/login` |
 | POST | `/auth-service/api/auth/social/login` |
@@ -397,6 +407,7 @@ TLS로 보호된 경로는 배포에서 확인한다. `Forwarded`나 `X-Forwarde
 
 | 검사 | 완료 조건 |
 | --- | --- |
+| 공개 JWKS | 익명 GET의 경로·JSON·캐시 헤더 전달, 위조 신원 헤더 제거, 다른 메서드·유사 경로 미공개, Auth 오류·연결 종료·잘못된 JSON의 성공 대체 없음 |
 | 7개 라우트 | 각 서비스의 대표 요청이 올바른 대상·내부 경로로 전달되고 메서드·쿼리·본문과 공개/보호 구분이 유지됨 |
 | Swagger | 목록·문서 중계·`servers` 접두사·UI 요청 경로 유지. 미등록 서비스·문서 하위 경로를 임의 공개하지 않음 |
 | JWT | 생성한 RSA 키·모의 JWKS로 정상 계약 수용. 서명 변조·잘못된 알고리즘/kid/issuer/audience·누락/잘못된 필수 클레임·만료·시간 경계 거부 |
