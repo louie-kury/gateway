@@ -389,6 +389,27 @@ Gateway는 `GATEWAY_BFF_INTERNAL_KEY`와 `GATEWAY_BFF_ALLOWED_PEERS`를 주입�
 | 미허용/확인 불가 피어, 비밀값 오류, 헤더 누락·중복, 잘못된 IP | 403, 상세 실패 원인 미노출 |
 | 정상 BFF 로그인 | 검증한 IP와 기존 경로·본문으로 Auth에 전달하고 Auth 응답 유지 |
 
+### BFF 세션 보관 API
+
+계약 원문은 KJH-auth-service `docs/api.md`의 "BFF 서버 세션 보관 API"다. 프런트 서버가 사설 Redis 대신 Gateway를 거쳐 Auth에 세션을 저장·조회·삭제한다.
+
+| 항목 | 규칙 |
+| --- | --- |
+| 대상 | `POST` `/auth-service/api/auth/bff-sessions`, `/bff-sessions/read`, `/bff-sessions/delete` 세 경로만. 기존 `auth-service` 라우트와 `StripPrefix=1`을 재사용 |
+| 호출자 인증 | 로그인과 같은 BFF 비밀값·허용 피어 검사. 사용자 Access Token은 요구하지 않으며 `login-mode`가 `direct`여도 검사를 생략하지 않음 |
+| Auth 호출 인증 | 외부 `X-Auth-Internal-Key`는 모든 요청에서 제거. 인증된 세 요청이 `auth-service` 라우트로 갈 때만 `AUTH_SESSION_INTERNAL_KEY`를 설정 |
+| 그 밖의 헤더 | `X-BFF-Internal-Key`와 신원 헤더 제거. `X-Client-IP`는 전달하지 않음 |
+| 응답 | Auth의 상태·본문·`Cache-Control`을 바꾸지 않음 |
+
+| 상황 | Gateway 응답 |
+| --- | --- |
+| BFF 비밀값·허용 피어·Auth 내부 키 중 하나라도 미준비 | 503 `SERVICE_AUTH_UNAVAILABLE` |
+| 미허용 피어, 비밀값 오류·누락·중복, 정규화 전후가 다른 경로(`//`, `%2F` 등) | 403 `SERVICE_ACCESS_DENIED` |
+| 일치한 라우트가 `lb://auth-service`가 아님 | 503 `SERVICE_ROUTING_UNAVAILABLE`, Auth 내부 키 미전달 |
+| 세 경로 이외의 메서드·경로 | 기존 인증 규칙 적용 |
+
+BFF 비밀값은 Auth 내부 키와 달라야 하며, 같으면 기동 시 설정 오류로 거부한다.
+
 TLS로 보호된 경로는 배포에서 확인한다. `Forwarded`나 `X-Forwarded-Proto`를 근거로 TLS 보호가 준비됐다고 판단하지 않는다.
 
 배포 전 다음 입력과 절차를 확인한다. 준비되지 않은 로그인 경로를 먼저 활성화하지 않는다.
