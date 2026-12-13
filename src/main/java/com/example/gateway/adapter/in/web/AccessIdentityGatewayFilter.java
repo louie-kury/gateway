@@ -45,6 +45,10 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
             "/auth-service/api/auth/sign-up",
             "/auth-service/api/auth/login",
             "/auth-service/api/auth/social/login",
+            // BFF 세션 API는 사용자 토큰 대신 BffLoginGatewayFilter의 서버 자격으로 보호한다.
+            "/auth-service/api/auth/bff-sessions",
+            "/auth-service/api/auth/bff-sessions/read",
+            "/auth-service/api/auth/bff-sessions/delete",
             "/auth-service/api/auth/signup/caregiver",
             "/auth-service/api/auth/signup/login-id/check",
             "/auth-service/api/auth/signup/nickname/check",

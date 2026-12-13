@@ -40,8 +40,11 @@ public class GatewayBffConfiguration {
             if (key.equals(auth.getInternalTokenSecret())) {
                 throw new IllegalStateException("BFF 전용 비밀값과 업무 서비스 내부 토큰 키는 달라야 합니다.");
             }
+            if (key.equals(auth.getSessionCheckKey())) {
+                throw new IllegalStateException("BFF 전용 비밀값과 Auth 내부 키는 달라야 합니다.");
+            }
         }
-        return new BffLoginGatewayFilter(key, properties.getAllowedPeers(), mode);
+        return new BffLoginGatewayFilter(key, properties.getAllowedPeers(), mode, auth.getSessionCheckKey());
     }
 
     private static boolean bffReady(GatewayBffProperties properties) {
