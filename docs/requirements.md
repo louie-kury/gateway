@@ -48,6 +48,7 @@
 | --- | --- |
 | POST | `/auth-service/api/auth/sign-up` |
 | POST | `/auth-service/api/auth/login` |
+| POST | `/auth-service/api/auth/social/login` |
 | POST | `/auth-service/api/auth/signup/caregiver` |
 | POST | `/auth-service/api/auth/signup/login-id/check` |
 | POST | `/auth-service/api/auth/signup/nickname/check` |
@@ -67,6 +68,9 @@
 | GET | `/media-service/api/media/{mediaId}/file` (UUID, 선택 인증) |
 
 미디어 서비스가 게시글과 첨부 파일의 공개 여부를 확인한다.
+
+소셜 로그인은 Auth가 공급자 토큰을 검증한다. 정확한 POST 경로만 사용자 Access Token 없이 허용하며,
+일반 로그인 전용 BFF 인증·IP 정책의 적용 범위는 변경하지 않는다.
 
 댓글 서비스 GET 요청은 비회원도 이용할 수 있다. Swagger에는 인증이 필수가 아닌 조회로 표시한다. Bearer 토큰을 보내면 보호 요청과 동일하게 검증한 뒤 사용자 신원을 전달한다. 유효하지 않은 토큰에는 인증 오류를 반환한다.
 

@@ -44,6 +44,7 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     private static final Set<String> PUBLIC_AUTH_POST_PATHS = Set.of(
             "/auth-service/api/auth/sign-up",
             "/auth-service/api/auth/login",
+            "/auth-service/api/auth/social/login",
             "/auth-service/api/auth/signup/caregiver",
             "/auth-service/api/auth/signup/login-id/check",
             "/auth-service/api/auth/signup/nickname/check",
