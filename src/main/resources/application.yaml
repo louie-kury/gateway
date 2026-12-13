@@ -30,6 +30,18 @@ spring:
             - StripPrefix=1
 
           routes:
+            - id: auth-jwks
+              uri: lb://auth-service
+              predicates:
+                - name: Path
+                  args:
+                    patterns: /.well-known/jwks.json
+                    matchTrailingSlash: false
+                - Method=GET
+              filters:
+                # 전역 StripPrefix=1 뒤에 Auth의 원래 JWKS 경로를 복원한다.
+                - SetPath=/.well-known/jwks.json
+
             - id: auth-service
               uri: lb://auth-service
               predicates:
