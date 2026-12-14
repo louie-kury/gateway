@@ -4,11 +4,11 @@
 
 **기존 서비스 라우팅과 Swagger 집계를 유지하면서, Auth JWT를 검증하고 검증된 사용자 ID를 업무 서비스에 전달한다.** Auth는 자격 증명 검증과 토큰 발급, 업무 서비스는 업무별 인가를 담당한다.
 
-연동 작업은 [이슈 #17](https://github.com/louie-kury/gateway/issues/17)에서 관리한다. BFF 구현·Redis 세션·쿠키와 실제 브라우저부터의 전체 연동은 [frontend #6](https://github.com/louie-kury/frontend/issues/6)에서 별도로 진행한다. Gateway #17의 서버 간 검증은 실제 BFF 없이 합의된 테스트 호출자로 진행할 수 있다. 토큰 갱신·Auth 로그아웃·세션 계약은 후속 작업이다. 아래 운영 정책은 사용자 승인 사항이며, 구현 반영 여부는 현재 상태와 구분한다.
+연동 작업은 [이슈 #17](https://github.com/louie-kury/gateway/issues/17)에서 관리한다. BFF 구현·Redis 세션·쿠키와 실제 브라우저부터의 전체 연동은 [frontend #6](https://github.com/louie-kury/frontend/issues/6)에서 별도로 진행한다. Gateway #17의 서버 간 검증은 실제 BFF 없이 합의된 테스트 호출자로 진행할 수 있다. 토큰 갱신과 실제 BFF 로그아웃 연동은 후속 작업이며, Gateway의 로그아웃 전달 계약은 아래 #78 절을 따른다. 아래 운영 정책은 사용자 승인 사항이며, 구현 반영 여부는 현재 상태와 구분한다.
 
 ## 현재 상태
 
-2026-12-03 로컬 코드 기준이다. 개발 배포 서버의 실제 적용 상태는 별도 검증한다.
+2026-12-14 로컬 코드 기준이다. 개발 배포 서버의 실제 적용 상태는 별도 검증한다.
 
 | 항목 | 확인한 상태 |
 | --- | --- |
@@ -18,6 +18,7 @@
 | 세션 확인 | 보호 요청마다 `AuthSessionCheckClient`가 Auth `POST /internal/auth/sessions/check`로 sub·sid 세션을 확인. 비활성 401, 확인 불가 503. 상세는 아래 세션 상태 확인 절 |
 | 신원 전달 | `AccessIdentityGatewayFilter`가 외부 신원 헤더를 제거하고 sub와 별도 내부 토큰을 설정. `Authorization`도 업무 서비스에 전달 |
 | 로그인 | 사용자 Access Token 예외 유지. local·dev는 직접 로그인, 기본·운영은 BFF 인증·IP 검사. 상세 정책은 아래 #27 절 참고 |
+| 로그아웃 | 정확한 POST만 BFF 키·실제 연결 피어를 검증하고 Refresh Token 본문을 Auth에 전달. 사용자 Access Token·세션 검사와 Auth 내부 키 주입 없음. 상세는 아래 #78 절 참고 |
 | 오류 | 잘못된 토큰은 401, JWKS 확인 장애·조회 제한은 503. 후속 서비스 응답·오류는 기존 처리로 전달 |
 
 인증 패키지 분리와 포트 기반 조립, RS256/JWKS 검증과 jti 없는 토큰 처리를 구현했다. 내부 HMAC 키·TTL과 JWKS 설정의 유효성 검사는 `GatewayAuthenticationConfiguration`에서 수행한다. Gateway 측 BFF 로그인 인증·IP 검증/재설정을 구현했다. 실제 Auth·업무 서비스 연동과 배포 적용 상태는 별도 검증한다.
@@ -59,6 +60,7 @@ Gateway 내부 JWT 검증용 키 캐시와 이 공개 프록시는 별개다.
 | POST | `/auth-service/api/auth/sign-up` |
 | POST | `/auth-service/api/auth/login` |
 | POST | `/auth-service/api/auth/social/login` |
+| POST | `/auth-service/api/auth/logout` (사용자 Access Token 예외, BFF 인증 필수) |
 | POST | `/auth-service/api/auth/signup/caregiver` |
 | POST | `/auth-service/api/auth/signup/login-id/check` |
 | POST | `/auth-service/api/auth/signup/nickname/check` |
@@ -396,6 +398,28 @@ Gateway는 `GATEWAY_BFF_INTERNAL_KEY`와 `GATEWAY_BFF_ALLOWED_PEERS`를 주입�
 | 미허용/확인 불가 피어, 비밀값 오류, 헤더 누락·중복, 잘못된 IP | 403, 상세 실패 원인 미노출 |
 | 정상 BFF 로그인 | 검증한 IP와 기존 경로·본문으로 Auth에 전달하고 Auth 응답 유지 |
 
+### BFF Refresh Token 로그아웃 전달 (#78)
+
+정확한 `POST /auth-service/api/auth/logout`만 BFF 비밀값과 실제 연결 피어 IP로 인증한다. `gateway.bff.login-mode=direct`에서도 생략하지 않으며 전달된 IP 헤더는 피어 판정에 사용하지 않는다. 사용자 Access Token과 세션 상태 확인은 요구하지 않는다. `Authorization`이 누락·만료·잘못된 형식이어도 정상 BFF 요청의 전달을 막지 않는다.
+
+| 항목 | 계약 |
+| --- | --- |
+| 전달 | 기존 `auth-service` 라우트와 `StripPrefix=1`로 Auth `POST /api/auth/logout` 호출. JSON 본문 `{"refreshToken":"…"}`을 그대로 전달 |
+| 책임 | Refresh Token의 형식·유효성 검증과 해당 세션 종료는 Auth가 담당. Gateway는 세션 저장·삭제와 자동 재시도를 추가하지 않음 |
+| 헤더 | 외부 `X-BFF-Internal-Key`·`X-Auth-Internal-Key`·`Authorization`·`X-Account-Id`·`X-Internal-Token`·`X-Auth-Service-Key`·`X-Client-IP` 제거. Auth 내부 키를 주입하지 않으며 `AUTH_SESSION_INTERNAL_KEY`도 로그아웃의 준비 조건이 아님 |
+| 응답 | Auth의 상태·본문·`Cache-Control` 유지. 연결 실패·응답 유실은 기존 Gateway 오류 처리의 5xx이며 성공으로 변환하지 않음 |
+| 비밀값 | Refresh Token·Access Token·BFF 및 Auth 비밀키를 로그에 남기지 않음 |
+
+| 상황 | Gateway 응답 |
+| --- | --- |
+| BFF 비밀값 또는 허용 피어 목록 미준비 | 503 `SERVICE_AUTH_UNAVAILABLE` |
+| BFF 키 누락·불일치·중복, 미허용·확인 불가 피어 | 403 `SERVICE_ACCESS_DENIED` |
+| 정규화하면 로그아웃이 되는 경로 변형(마지막 슬래시·행렬 파라미터·중복 슬래시·인코딩·점 경로 등) | 403 `SERVICE_ACCESS_DENIED` |
+| 일치한 라우트가 `lb://auth-service`가 아님 | 503 `SERVICE_ROUTING_UNAVAILABLE` |
+| 다른 메서드·유사 경로 | 로그아웃의 Access Token 예외를 적용하지 않고 기존 인증 규칙 유지 |
+
+Auth의 로그아웃 내부 키 검사 제외는 [Auth #97](https://github.com/louie-kury/KJH-auth-service/issues/97), NextAuth의 Refresh Token·BFF 키 전송과 Auth 호출 실패 시 세션 처리 정책은 프런트엔드 후속 작업이다. Auth 검사 제거 전에 실제 배포 환경의 직접 접근 제한을 확인해야 한다. 기존 BFF 세션 API와 내부 세션 확인의 Auth 내부 키 계약은 유지하며, 이 Gateway 변경만으로 전체 로그아웃 연동 완료를 선언하지 않는다. Auth의 중복 로그아웃·새 세션 보존 동작은 변경하지 않는다.
+
 ### BFF 세션 보관 API
 
 계약 원문은 KJH-auth-service `docs/api.md`의 "BFF 서버 세션 보관 API"다. 프런트 서버가 사설 Redis 대신 Gateway를 거쳐 Auth에 세션을 저장·조회·삭제한다.
@@ -442,6 +466,7 @@ TLS로 보호된 경로는 배포에서 확인한다. `Forwarded`나 `X-Forwarde
 | 정책·장애 | 위 운영값의 시간 경계·동시 조회·재조회 제한·캐시 만료·키 교체를 검증. 키 확인 불가 503과 조회 후 미등록 kid 401을 구분하고, 유효한 캐시는 장애 중에도 사용 |
 | 신원 | 위조/중복 헤더 제거·검증된 sub 전달·내부 토큰 호환성 확인 |
 | 로그인 | 테스트 호출자로 BFF 인증 실패와 누락/중복/잘못된 IP 거부, 정상 신뢰 경로에서 IP 재설정. 실제 BFF 연동과 503 시 세션 유지 검증은 frontend #6에서 수행 |
+| 로그아웃 | Access Token 누락·만료와 무관한 정상 BFF 전달, direct 모드의 동일 검증, 키 누락·불일치·중복·미허용 피어 403, BFF 설정 미준비 503, 경로 변형·다른 메서드의 예외 우회 차단, JSON 본문·헤더 제거·Auth 내부 키 미주입, Auth 응답 유지·연결 실패·응답 유실의 성공 대체 및 재시도 없음. 로그인·BFF 세션·보호 API 회귀 유지 |
 
 ### 배포 환경 연동
 
