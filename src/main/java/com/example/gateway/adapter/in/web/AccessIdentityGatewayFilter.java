@@ -127,6 +127,8 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         String scope;
         if (HttpMethod.POST.equals(request.getMethod()) && PROFILE_PATH.matcher(path).matches()) {
             scope = "profiles:create";
+        } else if (HttpMethod.GET.equals(request.getMethod()) && PROFILE_PATH.matcher(path).matches()) {
+            scope = "profiles:create";
         } else if (HttpMethod.DELETE.equals(request.getMethod()) && PROFILE_PATH.matcher(path).matches()) {
             scope = "profiles:withdraw";
         } else if (HttpMethod.GET.equals(request.getMethod()) && NICKNAME_PATH.equals(path)) {
