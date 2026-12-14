@@ -15,6 +15,7 @@ import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.route.Route;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.server.PathContainer;
 import org.springframework.http.server.reactive.ServerHttpRequest;
@@ -32,6 +33,7 @@ public class BffLoginGatewayFilter implements GlobalFilter, Ordered {
     public static final String CLIENT_IP_HEADER = "X-Client-IP";
     public static final String AUTH_INTERNAL_KEY_HEADER = "X-Auth-Internal-Key";
     private static final String LOGIN_PATH = "/auth-service/api/auth/login";
+    private static final String LOGOUT_PATH = "/auth-service/api/auth/logout";
     private static final Set<String> BFF_SESSION_PATHS = Set.of(
             "/auth-service/api/auth/bff-sessions",
             "/auth-service/api/auth/bff-sessions/read",
@@ -84,12 +86,14 @@ public class BffLoginGatewayFilter implements GlobalFilter, Ordered {
                 && LOGIN_PATH.equals(normalizedPath);
         boolean bffSession = HttpMethod.POST.equals(request.getMethod())
                 && BFF_SESSION_PATHS.contains(normalizedPath);
-        if (bffSession) {
+        boolean logout = HttpMethod.POST.equals(request.getMethod())
+                && LOGOUT_PATH.equals(normalizedPath);
+        if (bffSession || logout) {
             // 세션 API는 로그인 모드와 관계없이 BFF 서버 자격을 요구한다.
             if (!normalizedPath.equals(request.getURI().getRawPath())) {
                 return GatewayError.SERVICE_ACCESS_DENIED.writeTo(exchange);
             }
-            if (expectedKey.length == 0 || allowedPeers.isEmpty() || authInternalKey == null) {
+            if (expectedKey.length == 0 || allowedPeers.isEmpty() || (bffSession && authInternalKey == null)) {
                 return GatewayError.SERVICE_AUTH_UNAVAILABLE.writeTo(exchange);
             }
             if (!isBffServer(request)) {
@@ -131,6 +135,10 @@ public class BffLoginGatewayFilter implements GlobalFilter, Ordered {
             headers.remove(BFF_KEY_HEADER);
             // 외부에서 넣은 Auth 내부 키는 버리고, 인증한 세션 요청에만 Gateway 값을 붙인다.
             headers.remove(AUTH_INTERNAL_KEY_HEADER);
+            if (logout) {
+                headers.remove(HttpHeaders.AUTHORIZATION);
+                headers.remove(CLIENT_IP_HEADER);
+            }
             if (login) {
                 headers.set(CLIENT_IP_HEADER, forwardedClientIp);
             }
