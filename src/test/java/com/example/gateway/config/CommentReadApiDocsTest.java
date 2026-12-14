@@ -54,4 +54,40 @@ class CommentReadApiDocsTest {
         assertThat(paths.get("/api/comments/{commentUuid}/like").get("put").get("security")).isEqualTo(requiredSecurity);
         assertThat(paths.get("/api/comments/{commentUuid}/like").get("delete").get("security")).isEqualTo(requiredSecurity);
     }
+    @Test
+    void servesPublicMemberReadsAndKeepsOwnProfileAndWritesProtected() {
+        String serviceDocument = """
+                {
+                  "paths": {
+                    "/api/members/me": {"get": {}},
+                    "/api/members/{handle}": {"get": {}, "patch": {}},
+                    "/api/members/{handle}/followers": {"get": {}},
+                    "/api/members/{handle}/following": {"get": {}},
+                    "/api/members/{handle}/follow-counts": {"get": {}},
+                    "/api/members/{handle}/following/{targetHandle}": {"put": {}, "delete": {}}
+                  }
+                }
+                """;
+        DiscoveryClient discoveryClient = mock(DiscoveryClient.class);
+        when(discoveryClient.getServices()).thenReturn(List.of("member-service"));
+        WebClient.Builder webClientBuilder = WebClient.builder().exchangeFunction(request ->
+                Mono.just(ClientResponse.create(HttpStatus.OK).header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                        .body(serviceDocument).build()));
+        ServiceApiDocsProxyController controller = new ServiceApiDocsProxyController(
+                webClientBuilder, new ServiceApiDocsCatalog(discoveryClient));
+        ResponseEntity<String> response = controller.apiDocs("member-service").block();
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        JsonMapper mapper = JsonMapper.builder().build();
+        JsonNode paths = mapper.readTree(response.getBody()).path("paths");
+        for (String suffix : new String[] {"", "/followers", "/following", "/follow-counts"}) {
+            assertThat(paths.path("/api/members/{handle}" + suffix).at("/get/security").isEmpty()).isTrue();
+        }
+        JsonNode required = mapper.readTree("[{\"accessToken\": []}]");
+        assertThat(paths.path("/api/members/me").at("/get/security")).isEqualTo(required);
+        assertThat(paths.path("/api/members/{handle}").at("/patch/security")).isEqualTo(required);
+        for (String method : new String[] {"put", "delete"}) {
+            assertThat(paths.path("/api/members/{handle}/following/{targetHandle}").at("/" + method + "/security"))
+                    .isEqualTo(required);
+        }
+    }
 }
