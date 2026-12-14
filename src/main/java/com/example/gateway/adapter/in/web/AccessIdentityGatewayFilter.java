@@ -35,6 +35,8 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
     public static final String ACCOUNT_ID_HEADER = "X-Account-Id";
     public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
     public static final String AUTH_SERVICE_KEY_HEADER = "X-Auth-Service-Key";
+    private static final Pattern PUBLIC_MEMBER_PATH = Pattern.compile(
+            "/member-service/api/members/(?!me(?:/|$))[^/;%]+(/(followers|following|follow-counts))?");
     private static final String MEMBER_INTERNAL_PATH = "/member-service/api/internal";
     private static final Pattern PROFILE_PATH = Pattern.compile(
             MEMBER_INTERNAL_PATH + "/profiles/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
@@ -170,6 +172,7 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         return HttpMethod.GET.equals(method)
                 && (path.startsWith("/comment-service/api/")
                     || PUBLIC_POST_PATH.matcher(path).matches()
+                    || PUBLIC_MEMBER_PATH.matcher(path).matches()
                     || "/media-service/api/media/attachments".equals(path)
                     || MEDIA_FILE_PATH.matcher(path).matches());
     }
