@@ -21,6 +21,6 @@ jobs:
           : "${AUTH_GATEWAY_SHARED_SECRET:?}"
           printf '%s' "$AUTH_GATEWAY_SHARED_SECRET" | gh secret set AUTH_GATEWAY_SHARED_SECRET --repo louie-kury/KJH-auth-service --env prod >/dev/null
           echo "copied auth prod AUTH_GATEWAY_SHARED_SECRET"
-          code=$(curl -sS -o /tmp/nick.json -w "%{http_code}"             -H "X-Auth-Service-Key: ${AUTH_GATEWAY_SHARED_SECRET}"             --get "https://api.pawintalk.com/member-service/api/internal/nicknames/availability"             --data-urlencode "nickname=pawin")
+          code=$(curl -sS -o /tmp/nick.json -w "%{http_code}" -H "X-Auth-Service-Key: ${AUTH_GATEWAY_SHARED_SECRET}" --get "https://api.pawintalk.com/member-service/api/internal/nicknames/availability" --data-urlencode "nickname=pawin")
           echo "nickname availability http ${code}"
-          python3 -c "import json; d=json.load(open("/tmp/nick.json",encoding="utf-8")); data=d.get("data") or {}; print("code", d.get("code"), "error", d.get("errorCode"), "available", data.get("available"))"
+          python3 -c 'import json; d=json.load(open("/tmp/nick.json",encoding="utf-8")); data=d.get("data") or {}; print("code", d.get("code"), "error", d.get("errorCode"), "available", data.get("available"))'
