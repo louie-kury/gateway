@@ -79,8 +79,9 @@ class CommentReadApiDocsTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         JsonMapper mapper = JsonMapper.builder().build();
         JsonNode paths = mapper.readTree(response.getBody()).path("paths");
+        JsonNode publicSecurity = mapper.readTree("[]");
         for (String suffix : new String[] {"", "/followers", "/following", "/follow-counts"}) {
-            assertThat(paths.path("/api/members/{handle}" + suffix).at("/get/security").isEmpty()).isTrue();
+            assertThat(paths.path("/api/members/{handle}" + suffix).at("/get/security")).isEqualTo(publicSecurity);
         }
         JsonNode required = mapper.readTree("[{\"accessToken\": []}]");
         assertThat(paths.path("/api/members/me").at("/get/security")).isEqualTo(required);
