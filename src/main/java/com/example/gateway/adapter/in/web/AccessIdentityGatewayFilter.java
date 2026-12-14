@@ -128,6 +128,11 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
         if (HttpMethod.POST.equals(request.getMethod()) && PROFILE_PATH.matcher(path).matches()) {
             scope = "profiles:create";
         } else if (HttpMethod.GET.equals(request.getMethod()) && PROFILE_PATH.matcher(path).matches()) {
+            // A read without the Auth service key stays closed. The route is not required to reject it.
+            var key = request.getHeaders().get(AUTH_SERVICE_KEY_HEADER);
+            if (key == null || key.size() != 1 || key.get(0).isBlank()) {
+                return GatewayError.INTERNAL_API_ACCESS_DENIED.writeTo(exchange);
+            }
             scope = "profiles:create";
         } else if (HttpMethod.DELETE.equals(request.getMethod()) && PROFILE_PATH.matcher(path).matches()) {
             scope = "profiles:withdraw";
