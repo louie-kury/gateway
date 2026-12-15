@@ -4,7 +4,7 @@
 
 **기존 서비스 라우팅과 Swagger 집계를 유지하면서, Auth JWT를 검증하고 검증된 사용자 ID를 업무 서비스에 전달한다.** Auth는 자격 증명 검증과 토큰 발급, 업무 서비스는 업무별 인가를 담당한다.
 
-연동 작업은 [이슈 #17](https://github.com/louie-kury/gateway/issues/17)에서 관리한다. BFF 구현·Redis 세션·쿠키와 실제 브라우저부터의 전체 연동은 [frontend #6](https://github.com/louie-kury/frontend/issues/6)에서 별도로 진행한다. Gateway #17의 서버 간 검증은 실제 BFF 없이 합의된 테스트 호출자로 진행할 수 있다. 토큰 갱신과 실제 BFF 로그아웃 연동은 후속 작업이며, Gateway의 로그아웃 전달 계약은 아래 #78 절을 따른다. 아래 운영 정책은 사용자 승인 사항이며, 구현 반영 여부는 현재 상태와 구분한다.
+연동 작업은 [이슈 #17](https://github.com/louie-kury/gateway/issues/17)에서 관리한다. BFF 구현·Redis 세션·쿠키와 실제 브라우저부터의 전체 연동은 [frontend #6](https://github.com/louie-kury/frontend/issues/6)에서 별도로 진행한다. Gateway #17의 서버 간 검증은 실제 BFF 없이 합의된 테스트 호출자로 진행할 수 있다. Gateway의 로그아웃·갱신 전달 계약은 아래 #78·#81 절을 따른다. 실제 BFF 갱신·로그아웃 연동은 후속 작업이다. 아래 운영 정책은 사용자 승인 사항이며, 구현 반영 여부는 현재 상태와 구분한다.
 
 ## 현재 상태
 
@@ -18,6 +18,7 @@
 | 세션 확인 | 보호 요청마다 `AuthSessionCheckClient`가 Auth `POST /internal/auth/sessions/check`로 sub·sid 세션을 확인. 비활성 401, 확인 불가 503. 상세는 아래 세션 상태 확인 절 |
 | 신원 전달 | `AccessIdentityGatewayFilter`가 외부 신원 헤더를 제거하고 sub와 별도 내부 토큰을 설정. `Authorization`도 업무 서비스에 전달 |
 | 로그인 | 사용자 Access Token 예외 유지. local·dev는 직접 로그인, 기본·운영은 BFF 인증·IP 검사. 상세 정책은 아래 #27 절 참고 |
+| 토큰 갱신 | 정확한 POST만 BFF 키·실제 연결 피어를 검증하고 Refresh Token 본문과 `Idempotency-Key`를 Auth에 전달. 상세는 아래 #81 절 참고 |
 | 로그아웃 | 정확한 POST만 BFF 키·실제 연결 피어를 검증하고 Refresh Token 본문을 Auth에 전달. 사용자 Access Token·세션 검사와 Auth 내부 키 주입 없음. 상세는 아래 #78 절 참고 |
 | 오류 | 잘못된 토큰은 401, JWKS 확인 장애·조회 제한은 503. 후속 서비스 응답·오류는 기존 처리로 전달 |
 
@@ -61,6 +62,7 @@ Gateway 내부 JWT 검증용 키 캐시와 이 공개 프록시는 별개다.
 | POST | `/auth-service/api/auth/login` |
 | POST | `/auth-service/api/auth/social/login` |
 | POST | `/auth-service/api/auth/logout` (사용자 Access Token 예외, BFF 인증 필수) |
+| POST | `/auth-service/api/auth/refresh` (사용자 Access Token 예외, BFF 인증 필수) |
 | POST | `/auth-service/api/auth/signup/caregiver` |
 | POST | `/auth-service/api/auth/signup/login-id/check` |
 | POST | `/auth-service/api/auth/signup/nickname/check` |
@@ -334,7 +336,7 @@ BFF 인증과 IP 검증은 서버 간 처리로 사용자에게 추가 입력을
 | 503 API_DOCS_UNAVAILABLE | API 문서 서비스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요. |
 | 504 API_DOCS_TIMEOUT | API 문서 조회 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요. |
 
-현재 Access Token 수명은 15분이며 갱신은 미구현이다. 지속 이용에는 재로그인이 필요하다. 로그인 유지 기능은 후속 갱신·BFF 작업에서 제공하고, 이를 대신해 토큰 수명을 늘리지는 않는다. 로그아웃·회원탈퇴·새 로그인으로 종료된 세션은 아래 세션 상태 확인으로 즉시 차단한다.
+Access Token 수명은 Auth 발급 계약을 따른다. Gateway의 갱신 전달은 아래 #81 절을 따르며, NextAuth 갱신 호출과 Access Token 수명 15분 복원은 프런트엔드·Auth 후속 작업이다. Gateway 변경만으로 전체 갱신 연동 완료를 선언하지 않는다. 로그아웃·회원탈퇴·새 로그인으로 종료된 세션은 아래 세션 상태 확인으로 즉시 차단한다.
 
 ### 세션 상태 확인
 
@@ -397,6 +399,22 @@ Gateway는 `GATEWAY_BFF_INTERNAL_KEY`와 `GATEWAY_BFF_ALLOWED_PEERS`를 주입�
 | BFF 비밀값 또는 허용 피어 목록 미준비 | 로그인 503, 다른 라우트·Swagger 유지 |
 | 미허용/확인 불가 피어, 비밀값 오류, 헤더 누락·중복, 잘못된 IP | 403, 상세 실패 원인 미노출 |
 | 정상 BFF 로그인 | 검증한 IP와 기존 경로·본문으로 Auth에 전달하고 Auth 응답 유지 |
+
+### BFF Refresh Token 갱신 전달 (#81)
+
+정확한 `POST /auth-service/api/auth/refresh`만 BFF 비밀값과 실제 연결 피어 IP로 인증한다. `gateway.bff.login-mode=direct`에서도 필수이며, 사용자 Access Token 검증과 세션 상태 확인을 요구하지 않는다. 누락·만료·잘못된 형식의 `Authorization`은 정상 BFF 요청을 막지 않는다.
+
+| 항목 | 계약 |
+| --- | --- |
+| 전달 | 기존 `auth-service` 라우트와 `StripPrefix=1`로 Auth `POST /api/auth/refresh`에 JSON 본문 `{"refreshToken":"…"}`과 `Idempotency-Key` 헤더를 그대로 전달 |
+| BFF 검증 | 키 누락·불일치·중복과 미허용·확인 불가 피어는 403 `SERVICE_ACCESS_DENIED`, BFF 키·허용 피어 설정 미준비는 503 `SERVICE_AUTH_UNAVAILABLE`. 전달된 IP 헤더로 피어를 판정하지 않음 |
+| 경로·라우트 | 원본 경로가 정확히 일치해야 하며 경로 변형은 403. 정확한 경로의 다른 메서드는 Access Token 예외가 아님. `lb://auth-service`가 아니거나 라우트가 없으면 503 `SERVICE_ROUTING_UNAVAILABLE` |
+| 헤더 | 외부 `X-BFF-Internal-Key`·`X-Auth-Internal-Key`·`Authorization`·`X-Account-Id`·`X-Internal-Token`·`X-Auth-Service-Key`·`X-Client-IP` 제거. Auth 내부 키를 주입하지 않으며 `AUTH_SESSION_INTERNAL_KEY`도 갱신의 준비 조건이 아님 |
+| 응답·실패 | Auth의 200 새 토큰, 401 세션 종료 사유와 400·413·415·503 등의 상태·본문·응답 헤더를 그대로 전달. 연결 실패·응답 유실은 5xx로 처리하며 자동 재시도하지 않음 |
+| 상태·동시 요청 | 토큰 검증·Rotation·재사용 탐지와 동시 요청 처리는 Auth가 담당. Gateway는 상태를 저장하거나 요청을 합치지 않음 |
+| 비밀값 | Refresh Token·Access Token·BFF 및 Auth 비밀키를 로그에 남기지 않음 |
+
+Auth의 [갱신 계약](https://github.com/louie-kury/KJH-auth-service/blob/dev/docs/api.md)을 따른다. 같은 토큰의 재시도는 재사용으로 판정되어 세션이 종료될 수 있다. 같은 작업 키의 60초 재응답은 Auth 후속 작업이며, `Idempotency-Key` 전달만으로 안전한 재시도를 보장하지 않는다. NextAuth 갱신 호출과 Access Token 수명 15분 복원도 별도 후속 작업이다.
 
 ### BFF Refresh Token 로그아웃 전달 (#78)
 

@@ -12,9 +12,10 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.Test;
+import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.route.Route;
@@ -27,6 +28,7 @@ import org.springframework.mock.web.server.MockServerWebExchange;
 class BffLogoutGatewayFilterTest {
 
     private static final String LOGOUT = "/auth-service/api/auth/logout";
+    private static final String REFRESH = "/auth-service/api/auth/refresh";
     private static final String BFF_KEY = "test-bff-key";
     private final AuthenticateRequestUseCase authenticateRequest = mock(AuthenticateRequestUseCase.class);
     private final AuthenticateAuthServiceUseCase authenticateAuthService = mock(AuthenticateAuthServiceUseCase.class);
@@ -39,9 +41,9 @@ class BffLogoutGatewayFilterTest {
     };
 
     @ParameterizedTest
-    @EnumSource(BffLoginGatewayFilter.LoginMode.class)
-    void forwardsWithoutAccessTokenOrAuthInternalKeyInBothLoginModes(BffLoginGatewayFilter.LoginMode mode) {
-        var exchange = exchange(request(LOGOUT), "127.0.0.1", "auth-service");
+    @MethodSource("pathsAndLoginModes")
+    void forwardsWithoutAccessTokenOrAuthInternalKeyInBothLoginModes(String path, BffLoginGatewayFilter.LoginMode mode) {
+        var exchange = exchange(request(path), "127.0.0.1", "auth-service");
 
         run(new BffLoginGatewayFilter(BFF_KEY, List.of("127.0.0.1"), mode), exchange);
 
@@ -52,11 +54,11 @@ class BffLogoutGatewayFilterTest {
     }
 
     @ParameterizedTest
-    @EnumSource(BffLoginGatewayFilter.LoginMode.class)
-    void rejectsMissingWrongAndDuplicateKeysInBothLoginModes(BffLoginGatewayFilter.LoginMode mode) {
-        for (var builder : List.of(MockServerHttpRequest.post(LOGOUT),
-                MockServerHttpRequest.post(LOGOUT).header(BffLoginGatewayFilter.BFF_KEY_HEADER, "wrong"),
-                request(LOGOUT).header(BffLoginGatewayFilter.BFF_KEY_HEADER, BFF_KEY))) {
+    @MethodSource("pathsAndLoginModes")
+    void rejectsMissingWrongAndDuplicateKeysInBothLoginModes(String path, BffLoginGatewayFilter.LoginMode mode) {
+        for (var builder : List.of(MockServerHttpRequest.post(path),
+                MockServerHttpRequest.post(path).header(BffLoginGatewayFilter.BFF_KEY_HEADER, "wrong"),
+                request(path).header(BffLoginGatewayFilter.BFF_KEY_HEADER, BFF_KEY))) {
             var exchange = exchange(builder, "127.0.0.1", "auth-service");
 
             run(new BffLoginGatewayFilter(BFF_KEY, List.of("127.0.0.1"), mode), exchange);
@@ -67,10 +69,11 @@ class BffLogoutGatewayFilterTest {
         verifyNoInteractions(authenticateRequest, authenticateAuthService);
     }
 
-    @Test
-    void rejectsUntrustedOrMissingPeerDespiteForwardedHeaders() {
+    @ParameterizedTest
+    @ValueSource(strings = {LOGOUT, REFRESH})
+    void rejectsUntrustedOrMissingPeerDespiteForwardedHeaders(String path) {
         for (String peer : List.of("10.0.0.9", "missing")) {
-            var exchange = exchange(request(LOGOUT)
+            var exchange = exchange(request(path)
                     .header("X-Forwarded-For", "127.0.0.1").header("X-Real-IP", "127.0.0.1")
                     .header(BffLoginGatewayFilter.CLIENT_IP_HEADER, "127.0.0.1"), peer, "auth-service");
 
@@ -82,12 +85,12 @@ class BffLogoutGatewayFilterTest {
     }
 
     @ParameterizedTest
-    @EnumSource(BffLoginGatewayFilter.LoginMode.class)
-    void failsClosedWhenBffConfigurationIsMissing(BffLoginGatewayFilter.LoginMode mode) {
+    @MethodSource("pathsAndLoginModes")
+    void failsClosedWhenBffConfigurationIsMissing(String path, BffLoginGatewayFilter.LoginMode mode) {
         for (var filter : List.of(
                 new BffLoginGatewayFilter(" ", List.of("127.0.0.1"), mode),
                 new BffLoginGatewayFilter(BFF_KEY, List.of(), mode))) {
-            var exchange = exchange(request(LOGOUT), "127.0.0.1", "auth-service");
+            var exchange = exchange(request(path), "127.0.0.1", "auth-service");
 
             run(filter, exchange);
 
@@ -99,7 +102,10 @@ class BffLogoutGatewayFilterTest {
     @ParameterizedTest
     @ValueSource(strings = {LOGOUT + "/", LOGOUT + ";x=1", "/auth-service/api/auth//logout",
             "/auth-service/api/auth/./logout", "/auth-service/api/auth/other/../logout",
-            "/auth-service/api/auth/%6Cogout", "/auth-service/api/auth%2Flogout"})
+            "/auth-service/api/auth/%6Cogout", "/auth-service/api/auth%2Flogout",
+            REFRESH + "/", REFRESH + ";x=1", "/auth-service/api/auth//refresh",
+            "/auth-service/api/auth/./refresh", "/auth-service/api/auth/other/../refresh",
+            "/auth-service/api/auth/%72efresh", "/auth-service/api/auth%2Frefresh"})
     void rejectsNormalizedPathVariants(String path) {
         var exchange = exchange(request(path), "127.0.0.1", "auth-service");
 
@@ -111,9 +117,9 @@ class BffLogoutGatewayFilterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"GET", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
-    void otherMethodsStillRequireAccessToken(String method) {
-        var exchange = exchange(MockServerHttpRequest.method(HttpMethod.valueOf(method), URI.create(LOGOUT))
+    @MethodSource("pathsAndOtherMethods")
+    void otherMethodsStillRequireAccessToken(String path, String method) {
+        var exchange = exchange(MockServerHttpRequest.method(HttpMethod.valueOf(method), URI.create(path))
                 .header(BffLoginGatewayFilter.BFF_KEY_HEADER, BFF_KEY), "127.0.0.1", "auth-service");
 
         run(filter(), exchange);
@@ -122,17 +128,31 @@ class BffLogoutGatewayFilterTest {
         assertThat(forwarded.get()).isNull();
     }
 
-    @Test
-    void rejectsWrongOrMissingAuthRoute() {
-        var wrongRoute = exchange(request(LOGOUT), "127.0.0.1", "member-service");
-        var missingRoute = exchange(request(LOGOUT), "127.0.0.1", "auth-service");
+    @ParameterizedTest
+    @ValueSource(strings = {LOGOUT, REFRESH})
+    void rejectsWrongOrMissingAuthRoute(String path) {
+        var wrongRoute = exchange(request(path), "127.0.0.1", "member-service");
+        var missingRoute = exchange(request(path), "127.0.0.1", "auth-service");
         missingRoute.getAttributes().remove(GATEWAY_ROUTE_ATTR);
-        for (var exchange : List.of(wrongRoute, missingRoute)) {
+        var wrongScheme = exchange(request(path), "127.0.0.1", "auth-service");
+        wrongScheme.getAttributes().put(GATEWAY_ROUTE_ATTR,
+                Route.async().id("wrong-scheme").uri("https://auth-service").predicate(next -> true).build());
+        for (var exchange : List.of(wrongRoute, missingRoute, wrongScheme)) {
             run(filter(), exchange);
 
             assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         }
         assertThat(forwarded.get()).isNull();
+    }
+
+    private static Stream<Arguments> pathsAndLoginModes() {
+        return Stream.of(LOGOUT, REFRESH).flatMap(path -> Stream.of(BffLoginGatewayFilter.LoginMode.values())
+                .map(mode -> Arguments.of(path, mode)));
+    }
+
+    private static Stream<Arguments> pathsAndOtherMethods() {
+        return Stream.of(LOGOUT, REFRESH).flatMap(path -> Stream.of("GET", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+                .map(method -> Arguments.of(path, method)));
     }
 
     private BffLoginGatewayFilter filter() {
