@@ -34,6 +34,7 @@ public class BffLoginGatewayFilter implements GlobalFilter, Ordered {
     public static final String AUTH_INTERNAL_KEY_HEADER = "X-Auth-Internal-Key";
     private static final String LOGIN_PATH = "/auth-service/api/auth/login";
     private static final String LOGOUT_PATH = "/auth-service/api/auth/logout";
+    private static final String REFRESH_PATH = "/auth-service/api/auth/refresh";
     private static final Set<String> BFF_SESSION_PATHS = Set.of(
             "/auth-service/api/auth/bff-sessions",
             "/auth-service/api/auth/bff-sessions/read",
@@ -88,7 +89,9 @@ public class BffLoginGatewayFilter implements GlobalFilter, Ordered {
                 && BFF_SESSION_PATHS.contains(normalizedPath);
         boolean logout = HttpMethod.POST.equals(request.getMethod())
                 && LOGOUT_PATH.equals(normalizedPath);
-        if (bffSession || logout) {
+        boolean refresh = HttpMethod.POST.equals(request.getMethod())
+                && REFRESH_PATH.equals(normalizedPath);
+        if (bffSession || logout || refresh) {
             // 세션 API는 로그인 모드와 관계없이 BFF 서버 자격을 요구한다.
             if (!normalizedPath.equals(request.getURI().getRawPath())) {
                 return GatewayError.SERVICE_ACCESS_DENIED.writeTo(exchange);
@@ -135,7 +138,7 @@ public class BffLoginGatewayFilter implements GlobalFilter, Ordered {
             headers.remove(BFF_KEY_HEADER);
             // 외부에서 넣은 Auth 내부 키는 버리고, 인증한 세션 요청에만 Gateway 값을 붙인다.
             headers.remove(AUTH_INTERNAL_KEY_HEADER);
-            if (logout) {
+            if (logout || refresh) {
                 headers.remove(HttpHeaders.AUTHORIZATION);
                 headers.remove(CLIENT_IP_HEADER);
             }

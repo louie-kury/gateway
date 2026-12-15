@@ -49,6 +49,7 @@ public class AccessIdentityGatewayFilter implements GlobalFilter, Ordered {
             "/auth-service/api/auth/social/login",
             // 로그아웃은 BFF 서버 자격으로 보호하고 Refresh Token 검증은 Auth에 맡긴다.
             "/auth-service/api/auth/logout",
+            "/auth-service/api/auth/refresh",
             // BFF 세션 API는 사용자 토큰 대신 BffLoginGatewayFilter의 서버 자격으로 보호한다.
             "/auth-service/api/auth/bff-sessions",
             "/auth-service/api/auth/bff-sessions/read",
